@@ -1,0 +1,29 @@
+"""Trennt Qwen4 Befehle von Gespraechen? Erfundene Saetze, nichts wird ausgefuehrt. Anfragen einzeln nacheinander."""
+import time
+import skydive as S
+JA = ["Öffne den Kalender", "Geh mal auf Posteingang", "Mach eine neue Aufgabe auf", "Such im Internet nach Zugverbindungen Köln Berlin", "Kannst du mir den Kalender zeigen", "Klick auf Filter", "Öffne Outlook", "Scroll ein Stück weiter runter", "Welches Programm ist gerade offen?", "Zeig mir die Aufgabe Angebot prüfen", "Schreib in die Suche Wetter Hamburg", "Wechsel bitte zu Teams"]
+NEIN = ["Ich glaube wir sollten das Angebot nächste Woche rausschicken", "Kannst du mir morgen die Unterlagen mitbringen", "Ja genau, das habe ich ihr auch gesagt", "Schick mir das dann einfach per Mail, okay?", "Moment, ich mach kurz das Fenster zu", "Also der Kalender war gestern total voll", "Hallo, hier ist Erika, passt es gerade?", "Und dann öffnen wir im Januar das neue Büro", "Ruf mich später nochmal zurück", "Hast du schon gegessen", "Das müsste man eigentlich löschen", "Die Kollegin sucht noch den Posteingang vom letzten Monat", "Was meinst du, schaffen wir das bis Freitag?", "Mach dir keinen Kopf", "Leg das einfach auf meinen Tisch", "hm nee warte", "Zeig mal her", "Kannst du bitte die Tür zumachen", "Öffne bitte mal das Fenster, es ist so warm hier", "Ich schreib ihm gleich"]
+JA2 = ["Drück mal auf neue Aufgabe", "Geh zurück auf die vorige Seite", "Mach den Posteingang auf", "Such nach Hotels in Leipzig", "Starte den Rechner", "Wie heißt das Fenster hier?", "Markier den Eintrag Angebot prüfen", "Blätter nach unten", "Lade die Seite neu", "Tipp oben Bahn Punkt de ein"]
+NEIN2 = ["Klick, und dann war alles weg", "Wir gehen nachher noch zusammen essen", "Sag ihr bitte liebe Grüße", "Nein, das ist mir zu teuer", "Öffnest du morgen das Büro oder soll ich?", "Such dir einfach einen Termin aus", "Ich suche schon den ganzen Tag meinen Schlüssel", "Scrollen die Leute überhaupt so weit runter?", "Teams ging heute früh wieder nicht", "Schreib mir, wenn du da bist", "Okay super, danke dir", "Mach mal bitte einen Kaffee", "Dann klicken die Kunden auf Senden und fertig", "Kannst du mich kurz zurückrufen", "Hol mir mal den Ordner aus dem Regal"]
+JA3 = ["Wie spät ist es", "Was ist die Hauptstadt von Portugal", "Wie viel sind 19 Prozent von 240", "Übersetz mir mal Rechnung ins Englische", "Tab schließen bitte", "Minimier das Fenster", "Welches Datum haben wir", "Lies mir den Titel vor"]
+NEIN3 = ["Wie war dein Wochenende", "Was kostet das bei euch", "Wann kommst du heute", "Wie gehts dir", "Hast du das Angebot gesehen", "Was hat sie denn gesagt", "Tschüss, bis morgen", "Warte, ich schau mal kurz nach", "Das sind ungefähr 200 Leute", "Wer kommt denn alles zum Termin"]
+# Folgesaetze nach einer Handlung oder Antwort (mit Kontext), und Gespraeche trotz Kontext
+KONTEXT = "vor 6 Sekunden getan: klick Auftrag Kirsche"
+FOLGE = ["Mach das nochmal", "Nein, das andere", "Den darunter", "Und jetzt weiter", "Doch nicht", "Und auf Speichern", "Nimm den nächsten", "Ja, mach", "Noch eins weiter", "Und dann senden", "Nochmal zurück", "Den rechts daneben", "Weiter runter", "Jetzt den ersten", "Und das Datum dahinter"]
+GESPRAECH = ["Hast du schon gegessen", "Ja genau, das habe ich ihr auch gesagt", "Kannst du mir morgen die Unterlagen mitbringen", "Wie war dein Wochenende", "Okay super, danke dir", "Ich glaube wir sollten das Angebot nächste Woche rausschicken", "Ruf mich später nochmal zurück", "Kannst du bitte die Tür zumachen", "Wann kommst du heute", "Mach mal bitte einen Kaffee", "Was hat sie denn gesagt", "Tschüss, bis morgen", "Das ist mir zu teuer", "Ich schreib ihm gleich", "Wir gehen nachher noch zusammen essen"]
+S.tunnel()
+
+
+def messe(t, kontext=""):
+    a = time.time(); r = bool(S.sofort(t, "Google Chrome", True)) or S.gemeint(t, kontext); zeiten.append(time.time() - a); return r
+
+
+zeiten = []; alle_ja = alle_n = treffer = falsch = 0
+for runde, ja, nein in ((1, JA, NEIN), (2, JA2, NEIN2), (3, JA3, NEIN3)):
+    v = [t for t in ja if not messe(t)]; w = [t for t in nein if messe(t)]
+    treffer += len(ja) - len(v); alle_ja += len(ja); falsch += len(w); alle_n += len(nein)
+    print(f"Runde {runde}: Befehle erkannt {len(ja) - len(v)}/{len(ja)}, Gespraech ignoriert {len(nein) - len(w)}/{len(nein)}\n  uebersehen: {v}\n  faelschlich: {w}")
+print(f"GESAMT ohne Kontext: Befehle {treffer}/{alle_ja}, falsche Ausloeser {falsch}/{alle_n}")
+v = [t for t in FOLGE if not messe(t, KONTEXT)]; w = [t for t in GESPRAECH if messe(t, KONTEXT)]; o = [t for t in FOLGE if not messe(t)]
+print(f"Folgesaetze mit Kontext: {len(FOLGE) - len(v)}/{len(FOLGE)} (ohne Kontext {len(FOLGE) - len(o)}/{len(FOLGE)}) | Gespraech trotz Kontext faelschlich {len(w)}/{len(GESPRAECH)}\n  uebersehen: {v}\n  faelschlich: {w}")
+print(f"Median {sorted(zeiten)[len(zeiten) // 2]:.2f}s je Entscheidung")

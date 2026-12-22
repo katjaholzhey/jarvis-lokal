@@ -1,0 +1,53 @@
+"""Eine dauerhafte Verbindung zu cua-driver (MCP ueber stdio), mit Zeitlimit und Neustart bei Haengern und session_ended."""
+import json, os, queue, subprocess, threading, time
+
+
+class Cua:
+    def __init__(s):
+        s.sperre = threading.Lock(); s.p = None; s.n = 0; s.neustarts = 0
+        s._start()
+
+    def _laeuft(s): return "is running" in subprocess.run(["cua-driver", "status"], capture_output=True, text=True, timeout=10).stdout
+
+    def _start(s):
+        if not s._laeuft():   # z. B. nach einem Neustart des Macs
+            subprocess.run(["open", "-n", "-g", "--env", "CUA_DRIVER_KEY_GAP_MS=2", "-a", "CuaDriver", "--args", "serve"])   # Tastenabstand 2 statt 8 ms
+            for _ in range(40):
+                time.sleep(.25)
+                if s._laeuft(): break
+        s.p = subprocess.Popen(["cua-driver", "mcp", "--legacy-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        s.q = queue.Queue(); s.sitzung = f"skydive-{os.getpid()}-{s.n}"   # je Verbindung ein eigenes Label: das alte gilt nach einem Abbruch noch als belegt
+
+        def lies(p=s.p, q=s.q):
+            for z in p.stdout: q.put(z)
+            q.put(None)
+        threading.Thread(target=lies, daemon=True).start()
+        s._ruf("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "skydive-lokal", "version": "1"}}, 10)
+        s.p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+
+    def _ruf(s, methode, params, zeit):
+        s.n += 1
+        s.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": s.n, "method": methode, "params": params}) + "\n")
+        ende = time.time() + zeit
+        while True:
+            z = s.q.get(timeout=max(.01, ende - time.time()))
+            if z is None: raise BrokenPipeError("cua-driver beendet")
+            d = json.loads(z)
+            if d.get("id") == s.n: return d.get("result") or d
+
+    def __call__(s, werkzeug, zeit=20, **a):
+        with s.sperre:
+            for versuch in (1, 2):
+                a["session"] = s.sitzung
+                try: r = s._ruf("tools/call", {"name": werkzeug, "arguments": a}, zeit)
+                except (queue.Empty, OSError, ValueError):   # Haenger oder Absturz: neu verbinden, Aktion NICHT wiederholen (koennte doppelt wirken)
+                    s.neustarts += 1; s.p.kill(); s._start()
+                    return {"isError": True, "structuredContent": {"code": "timeout"}}
+                if versuch == 1 and ("session_ended" in json.dumps(r)[:600] or "is live on another connection" in json.dumps(r)[:600]):   # abgelehnt, also nichts passiert: neues Label, noch einmal
+                    s.sitzung += "x"; continue
+                return r
+
+
+if __name__ == "__main__":
+    t = time.time(); c = Cua(); print("start", round(time.time() - t, 2))
+    t = time.time(); r = c("list_windows", on_screen_only=True); print("list_windows", round(time.time() - t, 3), len(r["structuredContent"]["windows"]), "Fenster")
