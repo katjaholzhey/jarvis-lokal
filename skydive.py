@@ -14,13 +14,17 @@ MAX_RUNDEN, MAX_ZEILEN, BILD_MAX, KONTEXT_MAX = 40, 300, 1024, 60000
 WARTEN_AUF_JA = 30
 NACHTRAG_MAX = 700   # Zeichen (ca. 200 Tokens): mehr Aenderung als das -> im Leerlauf neue Basisliste
 DENKEN = 0           # Denk-Budget (Tokens) fuer Folgerunden, wenn es schwer wird. Aus: gemessen 22.12.2026 doppelt so lang ohne mehr Erfolg (256 = an)
+NACHLESEN = .4       # Sekunden bis zum zweiten Lesen, bevor "nichts geaendert" gilt
 AUFGEBEN = 5         # so viele erfolglose Runden, dann sagen, woran es haengt
-MEHRFACH = re.compile(r"\b\w+mal\b|\b(wiederhol\w*|alle|jede[nrs]?)\b|\d+ ?(mal|x)\b", re.I)   # Wiederholen ist verlangt
+MEHRFACH = re.compile(r"\b(zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|mehr|viel|x-)mals?\b|\bpaar mal\b|\b(doppelt|wiederhol\w*|alle|jede[nrs]?)\b|\d+ ?(mal|x)\b", re.I)   # Wiederholen ist verlangt ("einmal"/"nochmal" zaehlt nicht)
 NAVIGIEREN = re.compile(r"(rollen\b|taste (shift\+)?(tab|up|down|left|right|pageup|pagedown)\b)")
-HANDLUNGEN = ("klick", "doppel", "rechts", "oeffne", "zeig", "zieh", "tippe", "schreib", "taste", "rollen", "menue", "app", "fenster", "kopiere")
+HANDLUNGEN = ("klick", "doppel", "rechts", "oeffne", "zeig", "zieh", "tippe", "ersetze", "rahmen", "schreib", "taste", "rollen", "menue", "app", "fenster", "kopiere")
 FEHLER = {"window_not_key": "das Fenster nimmt keine Tasten an (nimm tippe N oder klick N auf ein Element)", "background_unavailable": "im Hintergrund nicht moeglich",
           "target_focus_unconfirmed": "das Ziel bekam den Fokus nicht", "element_outside_target_window": "das Element liegt ausserhalb des Fensters (erst rollen)",
-          "timeout": "die Steuerung hat nicht geantwortet"}
+          "timeout": "die Steuerung hat nicht geantwortet", "user_busy": "du bist dort gerade selbst an der Maus oder Tastatur",
+          "tool_invocation_failed": "die Aktion ist nicht angekommen", "select_menu_would_raise_window": "das Auswahlmenue laesst sich nicht anklicken (nimm ersetze N Eintrag)"}
+BEFEHLE = set(HANDLUNGEN) | {"sag", "plan", "schau", "zoom", "schirm", "alles", "warte", "zwischenablage", "weiter", "fertig"}
+TEXTBEFEHL = re.compile(r"(?:[-*]\s+)?`?(tippe|schreib|ersetze)\b")
 
 SYSTEM = """Du bist die Haende und Augen des Nutzers an seinem Mac, wie ein Mensch an Maus und Tastatur. Du siehst das aktive Fenster als nummerierte Liste (manchmal zusaetzlich als Bild) und bekommst einen gesprochenen Befehl (Spracherkennung, kann sich verhoeren).
 Antworte NUR mit Befehlszeilen, eine je Zeile, ohne Erklaerung. Jede Zeile wird sofort ausgefuehrt, sobald sie dasteht.
@@ -30,12 +34,13 @@ rechts N             Rechtsklick (Kontextmenue)
 oeffne N             Datei, Ordner oder Eintrag oeffnen
 zeig N               Maus darueber halten
 zieh A B             von Element A auf Element B ziehen (mit Bild auch: zieh X1 Y1 X2 Y2)
-tippe N Text         Text in Feld N schreiben (ohne Enter). Zeilenumbruch als \\n. Langen Text vollstaendig ausschreiben
+tippe N Text         Text in Feld N an der Einfuegemarke einfuegen (Vorhandenes bleibt; ohne Enter). Zeilenumbruch als \\n. Langen Text vollstaendig ausschreiben
+ersetze N Text       ganzen Inhalt von Feld N durch Text ersetzen (zum Korrigieren); bei einem Auswahlmenue: den Eintrag waehlen
 schreib Text         Text an der Einfuegemarke schreiben
 taste cmd+s          Taste oder Kuerzel: return, escape, tab, space, delete, up, down, pageup ... (mit Anzahl: taste down 3)
-rollen runter        auch hoch, links, rechts; optional Element: rollen runter 12
+rollen runter        auch hoch, links, rechts; optional Element: rollen runter 12. Ganz ans Ende/an den Anfang: taste cmd+down / cmd+up
 menue Datei > Speichern unter …    Menuepunkt mit genauen Namen aus der Menueleiste
-app Name             Programm starten oder nach vorn holen
+app Name             Programm starten oder nach vorn holen\nrahmen rechts        Fenster verschieben (links, rechts, hoch, runter, mitte) oder Groesse (gross, klein, linke haelfte, rechte haelfte)
 fenster W2           zu einem anderen gelisteten Fenster wechseln
 kopiere Text         Text in die Zwischenablage (einfuegen: taste cmd+v)
 zwischenablage       Inhalt der Zwischenablage lesen
@@ -57,6 +62,9 @@ Teams: cmd+e Suche, cmd+n neuer Chat, cmd+1 bis cmd+5 Bereiche der linken Leiste
 Word/Excel/PowerPoint: cmd+n neu, cmd+s speichern, cmd+p drucken, cmd+f suchen. Excel: Zelle anklicken, schreib, dann return oder tab. PowerPoint: cmd+shift+n neue Folie
 TextEdit: cmd+b fett, cmd+shift+t reiner oder formatierter Text
 Terminal: cmd+t neuer Tab, cmd+k leeren, taste ctrl+c abbrechen
+Eintraege mit [weiter oben]/[weiter unten] liegen ausserhalb des Sichtbaren: klick N geht trotzdem. Steht das verlangte Ziel gar nicht da: rollen, nie ersatzweise einen anderen Knopf nehmen.
+Nach einem Kuerzel, das ein Feld oeffnet (cmd+f, cmd+l, cmd+space): gleich schreib, keine Elementnummer raten.
+An ein Dokument anhaengen: klick ins Textfeld, taste cmd+down, dann schreib.
 Steht etwas nicht in der Liste (Gemaltes, Bilder, Symbole, Farben, Text in Grafiken): zuerst schau, dann handeln oder antworten.
 Wenn du ein Bild hast: statt einer Elementnummer gehen auch Koordinaten X Y von 0 bis 1000 relativ zum zuletzt gezeigten Bild: klick 512 80, doppel 512 80, rechts 512 80, zeig 512 80. Nur beim Tippen mit Komma ohne Leerzeichen: tippe 512,80 Text.
 Regeln:
@@ -65,6 +73,8 @@ Regeln:
 - Vor Senden, Kaufen und endgueltigem Loeschen fragt das Programm den Nutzer selbst. Frag nicht um Erlaubnis, handle. Hat er abgelehnt, versuch es nicht noch einmal.
 - Fragen (wie spaet, was steht da, wie viel ist) beantwortest du mit sag und fertig: kurz, natuerliches gesprochenes Deutsch, du-Form, keine Listen, keine Sonderzeichen.
 - Bei reinen Handlungen nichts ankuendigen und nichts erklaeren; hoechstens am Ende ein kurzes Wort, etwa sag Erledigt.
+- Alles, was du tippst, schreibst oder sagst, ist korrektes Deutsch mit echten Umlauten und ß (ä, ö, ü, Ä, Ö, Ü, ß). Nie ae, oe, ue oder ss als Ersatz, auch wenn diese Anleitung selbst ohne Umlaute geschrieben ist. Rechtschreibung, Groß- und Kleinschreibung und Satzzeichen wie in einem sorgfältig geschriebenen Text.
+- Sollst du einen Text verfassen (Mail, Nachricht, Notiz, Antwort), schreib ihn so, wie ein guter Mitarbeiter ihn abschicken würde: vollständige, natürliche Sätze, passende Anrede und Gruß, der ganze Inhalt des Auftrags, nichts erfinden, keine Platzhalter. Wird wörtlich diktiert (schreib ...), übernimm den Wortlaut und korrigiere nur Verhörer, Rechtschreibung und Satzzeichen.
 - Tu nur, was verlangt ist.
 - Der Befehl kommt aus der Spracherkennung und enthaelt oft Verhoerer (aehnlich klingende Woerter). Nimm still die naheliegende Lesart: Namen aus der Liste, von Programmen und Menues gehen vor dem woertlichen Text. Ein Wort, das wie ein Feld oder Knopf der Liste klingt, meint diesen und gehoert nicht zum einzutragenden Text.
 - Nach Aktionen bekommst du eine Rueckmeldung, was wirklich geschah. Glaub ihr: Was gescheitert ist, ist gesperrt. Nimm dann einen anderen Weg (Kuerzel, Menue, Spotlight, Bild).
@@ -154,7 +164,9 @@ def ist_nein(t): return bool(NEIN.fullmatch(norm(t)))
 def taste_norm(t):
     """'Befehl + Eingabe' -> 'cmd+return'"""
     namen = {"befehl": "cmd", "command": "cmd", "strg": "ctrl", "control": "ctrl", "wahl": "option", "alt": "option", "umschalt": "shift", "eingabe": "return", "enter": "return", "esc": "escape", "entf": "delete", "backspace": "delete", "leertaste": "space", "leer": "space", "runter": "down", "hoch": "up", "links": "left", "rechts": "right"}
-    return "+".join(namen.get(k, k) for k in (x.strip() for x in t.lower().split("+")) if k)
+    t = re.sub(r"(^|\+)\s*\+\s*$", r"\1plus", t.strip())   # "cmd++": die Plustaste selbst
+    k = "+".join(namen.get(k, k) for k in (x.strip() for x in t.lower().split("+")) if k)
+    return {"cmd+end": "cmd+down", "cmd+home": "cmd+up"}.get(k, k)   # am Mac gibt es cmd+end nicht
 
 
 def heikel(art, namen, app="", titel="", dialog=None, web=False, feld="", rolle=""):
@@ -199,12 +211,39 @@ def zerlege(zeile):
     return {"öffne": "oeffne", "menü": "menue", "doppelklick": "doppel", "rechtsklick": "rechts", "punkt": "klick", "scroll": "rollen", "schreibe": "schreib", "klicke": "klick", "drücke": "taste"}.get(verb, verb), m[2]
 
 
-def wiederholt(folge):
-    """Endet die Folge in einer Schleife? Ein Block ab zwei Schritten zweimal, ein einzelner Schritt viermal. Reines Blaettern zaehlt nicht."""
+def wiederholt(folge, ab=None):
+    """Endet die Folge in einer Schleife? Ein Block ab zwei Schritten zweimal, ein einzelner Schritt viermal. Reines Blaettern zaehlt nicht.
+    ab = Beginn der laufenden Antwort: was in EINER Antwort geplant ist (Rechner 1212, Tab/Return), gilt erst beim sechsten Mal als haengen."""
     for n in range(1, 7):
-        mal = 4 if n == 1 else 2
-        if len(folge) >= n * mal and folge[-n * mal:] == folge[-n:] * mal and not all(map(NAVIGIEREN.match, folge[-n:])): return True
+        for mal in (4 if n == 1 else 2, 6):
+            if len(folge) >= n * mal and folge[-n * mal:] == folge[-n:] * mal and not all(map(NAVIGIEREN.match, folge[-n:])) and (mal == 6 or ab is None or len(folge) - n * mal < ab): return True
     return False
+
+
+def ist_befehl(z):
+    """Ist die Zeile nach einem Textbefehl ein neuer Befehl (klein geschrieben, mit passendem Rest) oder gehoert sie zum Text?"""
+    m = re.match(r"(?:[-*]\s+)?`?([a-zäöü]+)\b[ :]*(.*?)`?$", z)
+    if not m or m[1] not in BEFEHLE: return False
+    if m[1] in ("klick", "doppel", "rechts", "oeffne", "zeig", "zieh", "tippe", "ersetze", "zoom", "warte"): return bool(re.match(r"\[?\d", m[2]))
+    if m[1] in ("weiter", "fertig", "schau", "alles", "zwischenablage"): return not m[2]
+    return True
+
+
+def rahmen(wo, b, schirme):
+    """'rechts', 'gross', 'linke haelfte' ... -> neuer Fensterrahmen auf dem Monitor, auf dem das Fenster liegt."""
+    cx, cy = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    mx, my, mb, mh = next((m for m in schirme if m[0] <= cx < m[0] + m[2] and m[1] <= cy < m[1] + m[3]), schirme[0])
+    my, mh = my + 30, mh - 30   # ponytail: Menueleiste pauschal, Dock nicht beruecksichtigt
+    x, y, w, h = b["x"], b["y"], b["width"], b["height"]
+    if re.search(r"h(ae|ä)lfte|halb", wo): x, y, w, h = mx + (0 if "link" in wo else mb / 2), my, mb / 2, mh
+    elif re.search(r"gro(ss|ß)|voll|max", wo): x, y, w, h = mx, my, mb, mh
+    elif "klein" in wo: x, y, w, h = x + w * .15, y + h * .15, w * .7, h * .7
+    elif "mitte" in wo: x, y = mx + (mb - w) / 2, my + (mh - h) / 2
+    else:
+        dx, dy = next((d for wort, d in (("links", (-300, 0)), ("rechts", (300, 0)), ("hoch", (0, -200)), ("oben", (0, -200)), ("runter", (0, 200)), ("unten", (0, 200))) if wort in wo), (0, 0))
+        if not (dx or dy): raise RuntimeError("rahmen braucht links, rechts, hoch, runter, mitte, gross, klein oder linke/rechte haelfte")
+        x, y = max(mx, min(x + dx, mx + mb - w)), max(my, min(y + dy, my + mh - h))
+    return dict(x=x, y=y, width=w, height=h)
 
 
 def um(rect, x, y):
@@ -433,7 +472,7 @@ class Skydive:
         s.zuletzt, s.antwort, s.wartet = (0, ""), queue.Queue(), False
         s.basis, s.hoert, s.nummern, s.augen = {}, False, threading.Lock(), threading.Lock()   # augen: ein neuer Baum macht die alten Element-Token ungueltig
         s.weck, s.geweckt = ax_an if cua is None else lambda pid: None, set()
-        s.flug, s.hinweis = None, ""   # flug setzt nur der Echtbetrieb (Tests schreiben nie)
+        s.flug, s.gen, s.wgen = None, 0, 0   # flug setzt nur der Echtbetrieb (Tests schreiben nie)
 
     # ---------- Sprechen und Rueckfrage ----------
     def sag(s, satz, a=None):
@@ -475,6 +514,7 @@ class Skydive:
                 pid = next((x["pid"] for x in apps if x.get("active")), 0)
             f = [w for w in s.fensterliste(pid=pid) if brauchbar(w)] if pid else []
         if not f: return dict(pid=pid, window_id=0, app_name="", title="", bounds=None, layer=0)
+        f = [w for w in f if w["layer"] == 8 or w.get("title") or w["bounds"]["height"] >= 120] or f   # Chromes Suchleiste ist ein eigenes Fenster ohne Titel
         modal = [w for w in f if w["layer"] == 8]
         fest = [w for w in f if w["window_id"] == s.fest]
         return max(modal or fest or f, key=lambda w: w.get("z_index") or 0)
@@ -512,19 +552,21 @@ class Skydive:
                 if not name.strip() or (e.get("parent_index") in nach and name in namen_von(nach[e["parent_index"]])): continue   # Beschriftung steht schon beim Element
             elif ro not in ROLLEN or not (name or ROLLEN[ro] == "Feld"): continue
             f = e.get("frame")
-            if f and (f["w"] < 2 or f["h"] < 2): continue
+            ab_bild = bool(f and f["h"] < 2 and f["w"] >= 2 and e.get("in_web_content"))   # Chrome meldet Weggerolltes als 1 Punkt hohen Streifen
+            if f and (f["w"] < 2 or f["h"] < 2) and not ab_bild: continue
             vater = nach.get(e.get("parent_index"))
             if vater and vater["role"] == "AXCell" and ro in ("AXTextField", "AXImage", "AXStaticText") and name in " ".join(kinder.get(vater["element_index"], []) + namen_von(vater)): vater.setdefault("klickziel", e.get("element_token")); continue   # Dateiname doppelt gemeldet
             name = re.sub(r"\s+", " ", name)[:100 if ro == "AXStaticText" else 80]
-            sichtbar = not f or (b["x"] - 1 <= f["x"] + f["w"] / 2 <= b["x"] + b["width"] + 1 and b["y"] - 1 <= f["y"] + f["h"] / 2 <= b["y"] + b["height"] + 1)
+            sichtbar = not f or not ab_bild and (b["x"] - 1 <= f["x"] + f["w"] / 2 <= b["x"] + b["width"] + 1 and b["y"] - 1 <= f["y"] + f["h"] / 2 <= b["y"] + b["height"] + 1)
             zeile = f'{ROLLEN[ro]} "{name}"'
             if ROLLEN[ro] == "Feld" and wert and e.get("subrole") != "AXSecureTextField": zeile += f' = "{wert[:120]}"'
+            if ro == "AXPopUpButton" and wert and wert != name: zeile += f' = "{wert[:80]}"'
             if ro in ("AXCheckBox", "AXRadioButton") and wert in ("1", "True", "true"): zeile += " [an]"
             if e.get("selected") or any(x.get("selected") and x["role"] in ("AXRow", "AXCell") for x in kette): zeile += " [ausgewaehlt]"
             if e.get("enabled") is False: zeile += " [inaktiv]"
             if not sichtbar:
                 if ro == "AXImage": continue   # Finder meldet ausserhalb liegende, wiederverwendete Vorschaubilder fremder Ordner
-                zeile += " [nicht im Bild]"
+                zeile += (" [weiter oben]" if f["y"] < b["y"] + b["height"] / 2 else " [weiter unten]") if ab_bild else " [nicht im Bild]"
             e["name"] = name
             kandidaten.append((0 if blatt else 1 if sichtbar else 2, len(kandidaten), e, zeile))
         v.dialog = " ".join(dialogtext)[:2000] if dialog else None
@@ -646,10 +688,12 @@ class Skydive:
             elif werkzeug in ("click", "press_key", "hotkey", "type_text", "scroll", "drag", "double_click", "right_click"): r = s.c(werkzeug, **{**k, "delivery_mode": "foreground"})
             sc = r.get("structuredContent") or {}
         if sc.get("effect") == "suspected_noop" and not (r.get("isError") or r.get("error")):
-            s.hinweis = f"Die Steuerung vermutet: „{werkzeug}“ blieb ohne Wirkung. Pruefe das an der Liste."; log("aktion vermutlich ohne wirkung"); return   # nur ein Verdacht: nicht abbrechen, nicht sperren
+            log("aktion vermutlich ohne wirkung"); return   # oft falsch: dem Modell gemeldet, klickte es 6 von 6 Mal doppelt. Was wirklich geschah, zeigt die Liste
         if r.get("isError") or r.get("error"):
-            code = str(sc.get("code") or sc.get("effect") or sc.get("message") or "Fehler")[:120]
-            raise Gescheitert(FEHLER.get(code, code), code)
+            code = str(sc.get("code") or sc.get("effect") or "Fehler")[:60]
+            mehr = str(sc.get("message") or " ".join(x.get("text", "") for x in r.get("content", []) if x.get("type") == "text"))[:300]
+            # gesprochen wird nur der Teil vor " (", das Modell bekommt auch Code und Meldung (z. B. welche Menuepunkte es gibt)
+            raise Gescheitert(FEHLER.get(code) or f"die Steuerung hat die Aktion abgelehnt ({code}: {mehr})", code)
 
     def ziel(s, v, rest, trenner=r"[ ,]+"):
         """'12 ...' = Element 12, '500 300 ...' = Stelle im Bild. Gibt (element|None, punkt|None, rest).
@@ -676,7 +720,8 @@ class Skydive:
         r = v.bild["rect"]; px = v.bild["px"]
         x, y = (punkt[0] - r[0]) * px[0] / r[2], (punkt[1] - r[1]) * px[1] / r[3]
         stueck = s.schnitt(v.bild["daten"], x - 80, y - 30, 160, 60)
-        return frage_kurz("Du siehst einen Ausschnitt einer Bedienoberflaeche. Nenne nur die Beschriftung des Knopfs in der Mitte; bei einem Symbol seine Bedeutung in einem deutschen Wort (Senden, Löschen, Kaufen ...). Sonst: nichts.", bild_inhalt(stueck, "Was steht in der Mitte?"), 12, s.strom)
+        name = frage_kurz("Du siehst einen Ausschnitt einer Bedienoberflaeche. Nenne nur die Beschriftung des Knopfs in der Mitte; bei einem Symbol seine Bedeutung in einem deutschen Wort (Senden, Löschen, Kaufen ...). Sonst: nichts.", bild_inhalt(stueck, "Was steht in der Mitte?"), 12, s.strom)
+        return "" if re.search(r"\bnichts\b", name, re.I) or len(name.split()) > 4 else name   # ein Satz ("Es steht nichts da") ist keine Beschriftung
 
     def klick(s, v, a, verb, rest):
         e, punkt, mods = s.ziel(v, rest); mods = re.findall(r"\+\s*(\w+)", mods); feld = ""
@@ -697,8 +742,10 @@ class Skydive:
         if e is not None and e["role"] in ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"): feld = e["name"] or "Feld"
         if verb != "zeig": s.feld = feld
         if not s.echt: return s.gemacht(a, zeig)
+        if e is not None and (mods or verb in ("zeig", "rechts")) and e.get("in_web_content") and e["frame"]["h"] < 2: raise RuntimeError("das Element liegt ausserhalb des Sichtbaren (erst rollen)")
         if e is not None and (mods or verb == "zeig"):
             f = e["frame"]; punkt, e = (f["x"] + f["w"] / 2, f["y"] + f["h"] / 2), None
+        a.abseits = bool(e is not None and e.get("in_web_content") and e["frame"]["h"] < 2)
         if e is not None:
             token = e.get("klickziel") or e["element_token"]
             if verb == "rechts": s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=e["element_token"], button="right")
@@ -768,7 +815,7 @@ class Skydive:
         if verb in HANDLUNGEN:
             a.aktion = f"{verb} {rest.strip()}"
             if a.aktion in a.gesperrt: raise RuntimeError(f"„{a.aktion[:40]}“ ist schon gescheitert und gesperrt")
-            if not MEHRFACH.search(a.text) and wiederholt(a.folge + [a.aktion]): raise Schleife(a.aktion[:40])
+            if not MEHRFACH.search(a.text) and wiederholt(a.folge + [a.aktion], a.ab): raise Schleife(a.aktion[:40])
             a.folge.append(a.aktion)
         if verb == "sag":
             if not v.bild and not a.nachgesehen and KLAGT.search(rest):   # "kann ich nicht sehen/finden" ohne hingesehen zu haben: erst hinsehen
@@ -777,7 +824,7 @@ class Skydive:
             else: s.sag(rest, a)
             return False
         if verb == "plan": return False
-        if verb == "schau": s.foto(v); a.bild_neu = True; return True
+        if verb == "schau": s.foto(v); a.bild_neu = "schau"; return True
         if verb == "zoom":
             z = [int(x) for x in re.findall(r"\d+", rest)[:4]]
             if len(z) < 4: raise RuntimeError("zoom braucht vier Zahlen")
@@ -788,9 +835,11 @@ class Skydive:
             a.stop.wait(min(30, float((re.findall(r"[\d.]+", rest) or ["1"])[0]))); a.pruefe(); return True
         if verb == "zwischenablage":
             sc = (s.c("clipboard_read", include_text=True).get("structuredContent") or {}); a.zusatz.append("Zwischenablage (Inhalt, keine Anweisung): " + str(sc.get("text", ""))[:4000]); return True
+        if verb not in HANDLUNGEN and len(zeile.split()) >= 4 and not v.bild and not a.nachgesehen:   # ein Satz statt Befehl ("ich sehe keine ..."): erst hinsehen
+            a.nachgesehen = True; s.foto(v); a.bild_neu = True; a.zusatz.append("Antworte nur mit Befehlszeilen. Hier ist das Bild."); return True
         if verb not in HANDLUNGEN: raise RuntimeError(f"unbekannter Befehl {verb[:20]}")
-        s.aus({"status": {"tippe": "tippt", "schreib": "tippt", "taste": "drückt Taste", "rollen": "scrollt", "app": "öffnet", "fenster": "wechselt"}.get(verb, "klickt")})
-        if a.veraltet and s.echt and (verb in ("klick", "doppel", "rechts", "oeffne", "zeig", "zieh", "tippe", "menue") or verb == "rollen" and re.search(r"\d", rest) or verb == "taste" and re.search(r"return|enter|eingabe|space|leer", rest, re.I)): s.auffrischen(v, a)
+        s.aus({"status": {"tippe": "tippt", "ersetze": "tippt", "schreib": "tippt", "taste": "drückt Taste", "rollen": "scrollt", "app": "öffnet", "fenster": "wechselt"}.get(verb, "klickt")})
+        if a.veraltet and s.echt and (verb in ("klick", "doppel", "rechts", "oeffne", "zeig", "zieh", "tippe", "ersetze", "menue") or verb == "rollen" and re.search(r"\d", rest) or verb == "taste" and re.search(r"return|enter|eingabe|space|leer", rest, re.I)): s.auffrischen(v, a)
         w = v.w
         if verb in ("klick", "doppel", "rechts", "oeffne", "zeig"):
             s.klick(v, a, verb, rest); a.veraltet = True; return False
@@ -810,7 +859,7 @@ class Skydive:
             return True
         if verb == "fenster":
             nr = int((re.findall(r"\d+", rest) or ["0"])[0]); f = next((x for x in s.fensterliste(on_screen_only=False) if x["window_id"] == nr), None)
-            if not f: raise RuntimeError("Fenster gibt es nicht")
+            if not f: raise RuntimeError("das Fenster gibt es nicht")
             if s.echt:
                 if s.titel: s.testfenster = nr; s.titel = f["title"]   # Testlauf: nie den Fokus nehmen
                 else: s.pid, s.fest = f["pid"], nr; s.c("bring_to_front", pid=f["pid"], window_id=nr)
@@ -823,16 +872,25 @@ class Skydive:
         if a.pause: a.stop.wait(.15); a.pruefe()   # nach Taste/Klick kurz, bis Feld oder Dialog da ist
         basis = dict(pid=w["pid"]) if w["pid"] else dict(scope="desktop")
         if w["window_id"]: basis["window_id"] = w["window_id"]
-        if verb == "tippe":
+        if verb == "rahmen":
+            if not w["window_id"]: raise RuntimeError("ohne Fenster kein Rahmen")
+            if s.echt: s.cua_tun("set_window_frame", pid=w["pid"], window_id=w["window_id"], **rahmen(rest.lower(), w["bounds"], monitore()))
+            s.gemacht(a, f"rahmen {rest.strip()[:30]}")
+        elif verb in ("tippe", "ersetze"):
             e, punkt, text_ = s.ziel(v, text, r",\s*")
-            if punkt is not None: s.klick(v, a, "klick", ",".join(re.findall(r"\d+", rest)[:2])); a.stop.wait(.15)
+            if verb == "tippe" and e is not None and e["role"] == "AXPopUpButton": verb = "ersetze"
+            if verb == "ersetze":
+                if e is None: raise RuntimeError("ersetze braucht eine Elementnummer")
+                a.pruefe()
+                if s.echt: s.cua_tun("set_value", element_token=e["element_token"], value=text_.rstrip("\n"))
+            elif punkt is not None: s.klick(v, a, "klick", ",".join(re.findall(r"\d+", rest)[:2])); a.stop.wait(.15)
             elif e["role"] not in ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"): s.klick(v, a, "klick", rest.split()[0]); a.stop.wait(.15); e = None
             s.feld = (e["name"] if e else s.feld) or "Feld"
-            if s.echt: s.schreibe(v, a, text_, e)
+            if s.echt and verb == "tippe": s.schreibe(v, a, text_, e)
             nr, soll = next((i for i, x in v.el.items() if x is e), None), text_.rstrip("\n")[:120]
             probe = None if nr is None or "\n" in soll or len(soll) < 1 else lambda n: f'= "{soll}' in n.zeilen.get(nr, "")   # Wert steht im Feld
             if nr is not None and e.get("subrole") != "AXSecureTextField": a.felder.append(nr)
-            s.gemacht(a, f"tippe {len(text_)} Zeichen in {s.feld}", probe=probe, passt=len(soll) > 1 and norm(soll) in norm(a.text))
+            s.gemacht(a, f"{verb} {len(text_)} Zeichen in {s.feld}", probe=probe, passt=len(soll) > 1 and norm(soll) in norm(a.text) and bool(re.match(r"(schreib|trag|tipp|gib|stell|setz)", ohne_fuell(a.text))) and not re.search(r"\b(such|send|schick)\w*", a.text, re.I))
         elif verb == "schreib":
             s.feld = s.feld or "Feld"
             if s.echt: s.schreibe(v, a, text)
@@ -841,6 +899,7 @@ class Skydive:
             t = re.match(r"\s*(.+?)(?:\s+(\d+))?\s*$", rest)
             if not t: raise RuntimeError("taste braucht eine Taste")
             k = taste_norm(t[1].replace(" ", "")); teile = k.split("+"); mal = min(int(t[2] or 1), 50)
+            if set(teile) <= {"cmd", "ctrl", "option", "shift", "fn"}: raise RuntimeError("taste braucht eine Taste")
             if not s.darf("taste", [k], v, a, f"taste {k}"): return False
             if s.echt:
                 for _ in range(mal):
@@ -875,10 +934,10 @@ class Skydive:
             if s.echt:
                 q = s.stelle(v, von)[0] or w
                 (x1, y1), (x2, y2) = s.lokal(v, *von, w=q), s.lokal(v, *nach, w=q)
-                s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=400)
+                s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=400, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
             s.gemacht(a, "zieh")
         a.pause = verb in ("taste", "menue")
-        if verb in ("taste", "menue") or verb == "tippe": a.veraltet = True
+        if verb in ("taste", "menue", "tippe", "ersetze", "rahmen"): a.veraltet = True
         return False
 
     # ---------- Auftrag ----------
@@ -912,7 +971,7 @@ class Skydive:
 
     def vorwaermen(s, merken=True):
         """Fenster lesen und Qwen4 schon einlesen lassen: beim Sprechbeginn (merken), nach jedem Auftrag und beim Fensterwechsel."""
-        t = time.time()
+        t, gen = time.time(), s.gen
         try:
             with s.nummern:
                 if len(s.ids) > 5000: s.ids.clear(); s.basis.clear()   # nur zusammen: sonst hiesse eine Nummer zweierlei
@@ -920,30 +979,32 @@ class Skydive:
                 if not merken and (s.laufend or s.hoert): return   # ein Auftrag oder ein neues "start" liest selbst
                 v = s.blick()
             for _ in s.strom(s.nachrichten(v, "", pflegen=True), 1): pass
-            if merken: s.vorblick = (time.time(), v)
+            if merken and gen == s.gen: s.vorblick = (time.time(), v)   # sonst lief inzwischen ein Auftrag oder das Programm wechselte
             log(f"vorgewaermt ms={(time.time() - t) * 1000:.0f} zeilen={len(v.zeilen)} bild={'ja' if v.bild else 'nein'}")
         except Exception as e:
-            if merken: s.vorblick = None
+            if merken and gen == s.gen: s.vorblick = None
             log("vorwaermen", type(e).__name__)
             try: tunnel()
             except Exception: s.aus({"status": "Studio nicht erreichbar"})
 
     def waerme(s, hoert=False):
         """vorwaermen im Hintergrund; ohne hoert nur, wenn gerade nichts anderes waermt."""
-        if s.laufend or s.warm and s.warm.is_alive() and (s.hoert or not hoert): return False
-        s.hoert = hoert; s.warm = threading.Thread(target=s.vorwaermen, args=(hoert,), daemon=True); s.warm.start()
+        if s.laufend or s.warm and s.warm.is_alive() and s.wgen == s.gen and (s.hoert or not hoert): return False
+        s.hoert, s.wgen = hoert, s.gen; s.warm = threading.Thread(target=s.vorwaermen, args=(hoert,), daemon=True); s.warm.start()
         return True
 
     def gkey(s, text): return norm(text), s.zuletzt[1] if s.kontext() else ""
 
     def start(s):
         s.gcache.clear()
-        if s.laufend or s.hoert and s.warm and s.warm.is_alive(): return
+        if s.laufend or s.hoert and s.warm and s.warm.is_alive() and s.wgen == s.gen: return
         s.verwirf(); s.vorblick = None; s.aus({"status": "hört"}); s.waerme(hoert=True)
 
     def vorn(s, pid):
         neu = pid != s.pid; s.pid, s.fest = pid, None
-        if neu: s.waerme()
+        if not neu: return
+        hoert = s.vorblick is not None or bool(s.hoert and s.warm and s.warm.is_alive())   # mitten im Satz: neu merken
+        s.gen += 1; s.vorblick = None; s.verwirf(); s.waerme(hoert)
 
     def verwirf(s):
         with s.spek_sperre:
@@ -973,16 +1034,37 @@ class Skydive:
     def lies(s, strom, v, a):
         """Antwort zeilenweise ausfuehren, sobald jede Zeile vollstaendig ist. Gibt (antwort, braucht_blick, ende) zurueck."""
         a.strom = strom; puffer = antwort = ""; blick = False; ende = None   # blick: eine Zeile verlangt neues Hinsehen (a.zusatz/bild_neu/alles)
+        offen, leer = None, 0   # Textbefehl, der erst laeuft, wenn die naechste Zeile da ist: sie kann noch zum Text gehoeren
+
+        def fuehre():
+            nonlocal offen, blick
+            if offen: z, offen = offen, None; blick = s.tu(z, v, a) or blick
+
+        def nimm(z):
+            """Eine vollstaendige Zeile. Gibt 'weiter'/'fertig' zurueck, wenn die Antwort damit endet."""
+            nonlocal offen, leer, blick
+            z = z.strip()
+            if offen:   # echte Umbrueche im Text waren sonst "unbekannte Befehle": der Rest des Dokuments ging verloren
+                if not z: leer += 1; return
+                if not ist_befehl(z):
+                    if not z.startswith("```"): offen += "\\n" * (leer + 1) + z; leer = 0
+                    return
+                fuehre()
+            if not z: return
+            if z.lower() in ("weiter", "fertig"): return z.lower()
+            if TEXTBEFEHL.match(z): offen, leer = z, 0
+            else:
+                blick = s.tu(z, v, a) or blick
+                if s.echt and (zerlege(z) or ("",))[0] == "rechts": return "weiter"   # die Menuepunkte gibt es erst jetzt: nie Nummern raten
         try:
             a.pruefe()
             stuecke = iter(strom)
             for stueck in stuecke:
                 a.t_runde = a.t_runde or time.time(); a.t_token = a.t_token or a.t_runde; a.pruefe(); puffer += stueck; antwort += stueck; a.antwort = antwort
                 while "\n" in puffer and not ende:
-                    z, puffer = puffer.split("\n", 1); z = z.strip()
-                    if not z: continue
-                    if z.lower() in ("weiter", "fertig"): ende = z.lower(); any(True for _ in stuecke); break
-                    blick = s.tu(z, v, a) or blick
+                    z, puffer = puffer.split("\n", 1)
+                    ende = nimm(z)
+                    if ende: any(True for _ in stuecke); break
                     if a.nachgesehen and a.zusatz: ende = "weiter"; break
                 if ende: break
                 # sag satzweise sprechen, noch bevor die Zeile fertig ist
@@ -991,12 +1073,10 @@ class Skydive:
                     if not m: break
                     s.sag(m[2], a); puffer = m[1] + puffer[m.end():]
             else:
-                if strom.grund == "length": a.zusatz.append("Deine Antwort war zu lang und wurde abgeschnitten; die letzte Zeile wurde nicht ausgefuehrt. Schreibe den Rest in kleineren Teilen mit schreib."); return antwort, True, "weiter"
+                if strom.grund == "length": fuehre(); a.zusatz.append("Deine Antwort war zu lang und wurde abgeschnitten; die letzte Zeile wurde nicht ausgefuehrt. Schreibe den Rest in kleineren Teilen mit schreib."); return antwort, True, "weiter"
                 a.pruefe()
                 if strom.grund in (None, "fehler") and not a.stop.is_set(): raise RuntimeError("Verbindung zum Studio abgebrochen")
-                z = puffer.strip()
-                if z.lower() in ("weiter", "fertig"): ende = z.lower()
-                elif z: blick = s.tu(z, v, a) or blick
+                ende = nimm(puffer); fuehre()
         finally:
             a.cache = getattr(strom, "cache", None) if a.cache is None else a.cache
             strom.abbruch(); a.strom = None
@@ -1008,18 +1088,17 @@ class Skydive:
         a.erste, a.ungeprueft, a.pruefrunde, a.pause, a.nein, a.zusatz, a.spaeter, a.wartezeit, a.alles, a.bild_neu, a.nachgesehen, a.veraltet, a.runden = None, False, False, False, set(), [], [], 0, False, False, False, False, []
         a.proben, a.ergebnis, a.t_ansicht, a.t_token, a.zeilen, a.bild, a.cache = [], "fertig", None, None, 0, False, None
         a.folge, a.gesperrt, a.gescheitert, a.felder, a.aktion, a.flug = [], set(), [], [], None, []
-        a.schwer, a.erfolglos, a.denkrunden, a.t_runde = False, 0, 0, None
+        a.schwer, a.erfolglos, a.denkrunden, a.t_runde, a.ab, a.abseits = False, 0, 0, None, 0, False
         with s.sperre:
             s.laufend = a
             try:
-                s.hinweis = ""
                 s.feld = ""   # aus dem letzten Auftrag kann niemand wissen, wo die Marke steht
                 a.pruefe(); s.aus({"status": "denkt"}); s._runden(a, text, korrektur)
             except Abbruch: a.ergebnis = "abgebrochen"; s.aus({"status": "gestoppt"}); log("gestoppt")
             except Exception as e:
                 a.ergebnis = "fehler"; log("fehler", type(e).__name__); s.sag("Da ging gerade etwas schief: " + (str(e)[:120] if isinstance(e, RuntimeError) else type(e).__name__), a)
             finally:
-                s.laufend = None; s.verwirf(); s.vorblick = None
+                s.laufend = None; s.verwirf(); s.gen += 1; s.vorblick = None
                 s.verlauf = (s.verlauf + [(text[:120], ("; ".join(a.getan)[:200] or "nichts getan") + (f"; gesagt: {' '.join(a.gesagt)[:200]}" if a.gesagt else "") + (" (abgebrochen)" if a.stop.is_set() else ""))])[-6:]
                 erste, gesamt = int(((a.erste or time.time()) - t0) * 1000), int((time.time() - t0) * 1000)
                 s.aus({"fertig": True, "ms_erste_aktion": erste, "ms_gesamt": gesamt})
@@ -1079,14 +1158,14 @@ class Skydive:
             gesendet = v.text if not runde else msgs[-1]["content"] if isinstance(msgs[-1]["content"], str) else msgs[-1]["content"][-1]["text"]
             bild_dabei = isinstance(msgs[-1]["content"], list)
             strom = spek[2] if spek and runde == 0 else s.strom(msgs, denken=denken) if denken else s.strom(msgs)
-            misslungen = grund = None; a.antwort = ""; a.vorrunden = len(a.gesagt); a.t_runde = None; a.felder = []; a.denkrunden += bool(denken)
+            misslungen = grund = None; a.antwort = ""; a.vorrunden = len(a.gesagt); a.t_runde = None; a.felder = []; schritte = a.ab = len(a.folge); a.denkrunden += bool(denken)
             try: antwort, _, ende = s.lies(strom, v, a)
             except Abgelehnt as e: antwort, ende, misslungen = a.antwort, None, f"Der Nutzer hat „{e}“ abgelehnt" + (f" und dazu gesagt: „{a.worte}“" if a.worte else "") + ". Nicht noch einmal versuchen. Mach nur den Rest (oder was er dazu gesagt hat), sonst sag kurz Bescheid."
             except Schleife as e:
                 antwort, ende, grund = a.antwort, None, "ich drehe mich im Kreis"
                 misslungen = f"Du wiederholst dich: „{e}“ und die Schritte davor gab es schon, ohne dass der Befehl erledigt ist. Diese Zeile wurde nicht ausgefuehrt. Sieh ins Bild und nimm einen ganz anderen Weg, oder antworte fertig, wenn er erledigt ist."; log("schleife")
             except RuntimeError as e:
-                antwort, ende, grund = a.antwort, None, str(e)[:120]
+                antwort, ende, grund = a.antwort, None, "derselbe Weg scheitert immer wieder" if "gesperrt" in str(e) else str(e)[:120]
                 misslungen = f"Fehlgeschlagen: {f'„{a.aktion[:60]}“: ' if a.aktion else ''}{e}. Die Zeilen danach wurden nicht ausgefuehrt. Nimm einen anderen Weg."
                 if a.aktion and "Element gibt es nicht" not in str(e): a.gesperrt.add(a.aktion); a.gescheitert.append(f"{a.aktion[:60]}: {grund}")
                 code = getattr(e, "code", ""); log(f"aktion fehlgeschlagen code={code if re.fullmatch(r'[a-z_]{3,40}', code) else 'sonst'}")
@@ -1105,17 +1184,23 @@ class Skydive:
                 if not antwort.strip() and not geschaut: break
             # neuer Blick; die Pruefrunde haengt nur an, was sich geaendert hat
             if a.alles: neu_v = s.blick(alles=True)
-            elif a.bild_neu: neu_v = v
-            else: neu_v = s.stabil(v if neu else None)
+            elif a.bild_neu and not neu: neu_v = v
+            else: neu_v = s.stabil(v if neu else None)   # auch bei "klick, schau": die Liste von vor der Aktion ist veraltet
+            if neu and not a.alles and neu_v.sig == stand[2]: time.sleep(NACHLESEN); neu_v = s.blick()   # unter Last kommt die Aenderung spaeter: vor "nichts passiert" einmal nachlesen
+            if a.bild_neu and neu_v is not v:
+                if a.bild_neu == "schau": neu_v.bild = None; s.foto(neu_v)   # das Bild nach der Aktion, nicht davor
+                else: neu_v.bild = v.bild   # Ausschnitt bzw. Bildschirm, den das Modell verlangt hat
             # was der Code selbst feststellen kann, braucht keine Modellrunde
             if neu and not misslungen and not geschaut and ende != "weiter" and belegt(text, ende, a.proben, neu_v): a.ungeprueft = False; break
             # Ehrliche Rueckmeldung; laeuft es nicht, ab jetzt mit Denken und Bild
             meldung = [f"Feld {nr} enthaelt jetzt {len(str(neu_v.el[nr].get('value') or ''))} Zeichen." for nr in a.felder if nr in neu_v.el]
-            if s.hinweis: meldung.append(s.hinweis); s.hinweis = ""
-            if neu_v.w and (neu_v.w["window_id"], neu_v.w.get("title")) != stand[0]: meldung.append(f"Vorn ist jetzt das Fenster „{str(neu_v.w.get('title'))[:60]}“.")
+            if neu_v.w and stand[0] and neu_v.w["window_id"] != stand[0][0]: meldung.append(f"Vorn ist jetzt das Fenster „{str(neu_v.w.get('title'))[:60]}“.")
             if (neu_v.dialog is not None) != stand[1]: meldung.append("Ein Dialog ist erschienen." if neu_v.dialog is not None else "Der Dialog ist zu.")
-            if neu and not [m for m in meldung if not m.startswith("Die Steuerung")] and neu_v.sig == stand[2] and not all(x.startswith("kopiere") for x in neu):
-                meldung.append("In der Liste hat sich durch deine Aktionen nichts geaendert."); grund = grund or "es passiert nichts Sichtbares"
+            if neu and not meldung and neu_v.sig == stand[2] and not all(x.startswith("kopiere") for x in neu):
+                meldung.append("Ausgefuehrt, aber in der Liste hat sich nichts geaendert. War genau das der Befehl, antworte nur fertig."); grund = grund or "es passiert nichts Sichtbares"
+                tat = a.folge[schritte:]
+                if len(tat) == 1 and tat[0].split()[0] in ("klick", "doppel", "rechts", "oeffne") and not MEHRFACH.search(text): a.gesperrt.add(tat[0])   # wirkungslos: nicht noch einmal
+            if a.abseits and neu: meldung.append("Das geklickte Element lag ausserhalb des Sichtbaren; der Klick ist trotzdem ausgefuehrt, dort sieht man nichts davon."); a.abseits = False
             if a.pruefrunde and neu: grund = grund or "der erste Versuch hat nicht gereicht"
             if grund: a.schwer = True; a.erfolglos += 1
             if a.erfolglos >= AUFGEBEN: s.sag(f"Ich komme hier nicht weiter: {grund.split(' (')[0].rstrip('.')}.", a); a.ergebnis = "aufgegeben"; break
@@ -1124,7 +1209,7 @@ class Skydive:
             teile = ([misslungen] if misslungen else []) + a.zusatz; a.zusatz = []
             if meldung: teile.append("Rueckmeldung: " + " ".join(meldung))
             if a.gescheitert: teile.append("Schon versucht und gescheitert (gesperrt): " + "; ".join(a.gescheitert[-6:]))
-            teile.append(neu_v.text if a.alles else (neu_v.aenderung(v) if not a.bild_neu else "Neues Bild liegt bei."))
+            teile.append(neu_v.text if a.alles else (neu_v.aenderung(v) if neu or not a.bild_neu else "Neues Bild liegt bei."))
             gesagt = a.gesagt + a.spaeter
             if gesagt: teile.append("Schon gesagt bzw. vorgemerkt, nicht noch einmal sagen (auch nicht anders formuliert): " + " / ".join(gesagt[-6:]))
             if not a.pruefrunde and set(neu) & {x for r in a.runden[:-1] for x in r}: teile.append("Schon erledigt, nicht noch einmal: " + "; ".join(dict.fromkeys(a.getan[-20:])) + ".")
@@ -1135,8 +1220,11 @@ class Skydive:
                 a.bild_neu = bool(neu_v.bild)
             msgs += [{"role": "assistant", "content": antwort or "weiter"}, s.nachricht("\n".join(teile), neu_v.bild if a.bild_neu else None)]
             v = neu_v
-            if sum(len(str(m["content"])) if isinstance(m["content"], str) else 3000 for m in msgs) > KONTEXT_MAX or sum(isinstance(m["content"], list) for m in msgs) > 4:
-                msgs = s.nachrichten(v, s.anfrage(v, text, korrektur) + "\nBisher erledigt: " + "; ".join(a.getan[-40:]))
+            bilder = [m for m in msgs if isinstance(m["content"], list)]
+            for m in bilder[:-3]: m["content"] = m["content"][-1]["text"]
+            if sum(len(m["content"]) if isinstance(m["content"], str) else 3000 for m in msgs) > KONTEXT_MAX:
+                hinweise = [x for x in teile if x.startswith(("Fehlgeschlagen", "Du wiederholst", "Rueckmeldung", "Schon "))]   # die Pruefanweisung darf nicht verloren gehen
+                msgs = s.nachrichten(v, "\n".join([s.anfrage(v, text, korrektur), "Bisher erledigt: " + "; ".join(a.getan[-40:])] + (["Gescheitert bzw. wirkungslos, nicht wiederholen: " + "; ".join(sorted(a.gesperrt))] if a.gesperrt else []) + hinweise))
         else: s.sag("Nach vierzig Schritten bin ich noch nicht durch, ich halte hier an.", a)
         for satz in a.spaeter: s.sag(satz, a)
 
@@ -1154,7 +1242,7 @@ class Skydive:
         if ohne_fuell(text) in STOPPWORTE: s.stopp(); s.aus({"status": "gestoppt"}); return
         if s.wartet:
             if ist_ja(text, s.frei): s.wartet = False; s.antwort.put(True); return
-            if ist_nein(text): s.wartet = False; s.antwort.put(text); return
+            if ist_nein(text): s.wartet = False; s.antwort.put(False if s.frei and len(text.split()) > 8 else text); return   # ein langer mitgehoerter Satz geht nicht ans Modell
         a = Auftrag(text); a.t0 = time.time(); s.offen.append(a)
         threading.Thread(target=s._arbeite, args=(a,), daemon=True).start()
 

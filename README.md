@@ -55,3 +55,5 @@ python3 skydive.py "Öffne den Finder"
 ## Lizenz
 
 Noch keine Lizenz festgelegt. Bis dahin gilt: alle Rechte vorbehalten.
+
+Mehr Einzelheiten und Messwerte: [NOTIZEN.md](NOTIZEN.md). Eigene Namen und Begriffe für die Spracherkennung: eine Zeile je Wort in `~/Library/Application Support/Jarvis/worte.txt`.

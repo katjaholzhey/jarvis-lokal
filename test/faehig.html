@@ -1,0 +1,33 @@
+<!doctype html><meta charset=utf-8><title>Faehigkeiten Testseite</title>
+<style>body{font:15px sans-serif;margin:12px}button,input,textarea,select{font-size:15px;padding:4px 8px;margin:2px}h1{font-size:18px;margin:4px 0}canvas{display:block;margin:4px 0}
+div.k{display:inline-block;border:1px solid #888;padding:10px 18px;margin:4px;user-select:none}#menue{display:none;position:fixed;background:#fff;border:1px solid #333}#menue button{display:block}</style>
+<h1 id=h>Formular (erfunden)</h1>
+<label>Name <input id=name aria-label="Name"></label> <label>Ort <input id=ort aria-label="Ort"></label> <label>Kundennummer <input id=nummer aria-label="Kundennummer"></label><br>
+<label>Nachricht <textarea id=notiz aria-label="Nachricht" rows=3 cols=70></textarea></label><br>
+<label>Land <select id=land aria-label="Land"><option>Deutschland<option>Österreich<option>Schweiz</select></label>
+<label><input type=checkbox id=news> Newsletter</label>
+<label><input type=radio name=z value=Rechnung checked> Rechnung</label><label><input type=radio name=z value=Lastschrift> Lastschrift</label><br>
+<label>Quelle <input id=quelle aria-label="Quelle" value="Lieferadresse Musterweg 7"></label> <label>Zielfeld <input id=zielfeld aria-label="Zielfeld"></label><br>
+<button onclick="l('speichern')">Speichern</button><button onclick="l('GESENDET')">Nachricht senden</button><button onclick="l('blau')">Variante Blau</button><button onclick="l('rot')">Variante Rot</button><button onclick="l('birne')">Birne</button><button onclick="l('kirsche')">Kirsche</button><button onclick="l('pflaume')">Pflaume</button><br>
+<div class=k id=datei tabindex=0 role=button>Bericht Maerz</div><div class=k id=karte tabindex=0 role=button>Karte Nord</div>
+<div class=k id=paket tabindex=0 role=button>Paket</div><span style="display:inline-block;width:160px"></span><div class=k id=korb tabindex=0 role=button>Korb</div>
+<p>Lieferstatus: Die Sendung 4711 kommt am Freitag.</p>
+<canvas id=c width=200 height=44></canvas>
+<div id=menue><button onclick="l('archiviert');menue.style.display='none'">Archivieren</button><button onclick="l('markiert');menue.style.display='none'">Als gelesen markieren</button></div>
+<p style="margin-top:1800px">Zitronenfalter Abschnitt ganz unten.</p><button onclick="l('unten')">Bedingungen bestaetigen</button><div style="height:300px"></div>
+<script>
+const ev=[],PORT=+(location.hash.slice(1).split('-')[0]||0),SEITE=location.search.slice(1)||'haupt';
+if(SEITE!='haupt'){document.title=SEITE=='neu'?'Neu-Tab Testseite':'Zweite Seite';h.textContent=document.title}
+function send(){if(!PORT)return;const v={seite:SEITE,ev:ev,y:scrollY,iw:innerWidth,news:news.checked,z:document.querySelector('[name=z]:checked').value};for(const i of['name','ort','nummer','notiz','land','quelle','zielfeld'])v[i]=document.getElementById(i).value;navigator.sendBeacon('http://127.0.0.1:'+PORT+'/',JSON.stringify(v))}
+function l(t){ev.push(t);send()}
+for(const e of['input','change','scroll','resize'])addEventListener(e,send,true);
+addEventListener('keydown',e=>{if(e.metaKey&&e.shiftKey&&e.key.toLowerCase()=='k')l('kuerzel')},true);
+datei.oncontextmenu=e=>{e.preventDefault();menue.style.display='block';menue.style.left=e.clientX+'px';menue.style.top=e.clientY+'px';l('menue-auf')};
+karte.ondblclick=()=>l('doppelt');
+let zieht=false;paket.onmousedown=e=>{zieht=true;e.preventDefault()};addEventListener('mouseup',e=>{if(zieht){zieht=false;const r=korb.getBoundingClientRect();if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)l('gezogen')}});
+const g=c.getContext('2d');g.fillStyle='#e80';g.fillRect(0,4,190,36);g.fillStyle='#fff';g.font='18px sans-serif';g.fillText('Orange Aktion',40,29);c.onclick=()=>l('orange');
+send();
+let nonce=null;setInterval(async()=>{if(!PORT||SEITE!='haupt')return;const n=await(await fetch('http://127.0.0.1:'+PORT+'/')).text();if(nonce===null){nonce=n;if(n=='0')return}else if(n==nonce)return;nonce=n;
+for(const e of document.querySelectorAll('input,textarea,select')){if(e.type=='checkbox'||e.type=='radio')e.checked=e.defaultChecked;else if(e.tagName=='SELECT')e.selectedIndex=0;else e.value=e.defaultValue}
+ev.length=0;menue.style.display='none';document.activeElement.blur();scrollTo(0,0);setTimeout(send,100)},300);
+</script>

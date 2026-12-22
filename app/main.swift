@@ -13,7 +13,7 @@ let denkpause = 1.2         // statt satzendeStille, wenn er Inhalt diktiert ode
 let diktierWoerter: Set = ["schreib", "schreibe", "tipp", "tippe", "notier", "notiere", "diktiere", "antworte"]
 let offeneWoerter: Set = ["und", "oder", "dass", "weil", "aber", "wenn", "ob", "sondern", "in", "mit", "für", "von", "der", "die", "den", "dem", "eine", "einen", "einem"]
 let tastenNachlauf = 0.25   // nach dem Loslassen: der Tap liefert rund 100 ms am Stueck, das letzte Wort fehlt sonst
-let erkennungsWorte = ["Jarvis", "Finder", "Chrome", "Outlook", "Teams", "neuer Tab", "scroll runter", "Asana"]
+let erkennungsWorte = ["Jarvis", "Finder", "Chrome", "Outlook", "Teams", "neuer Tab", "scroll runter", "Asana"] + ((try? String(contentsOfFile: NSHomeDirectory() + "/Library/Application Support/Jarvis/worte.txt", encoding: .utf8))?.split(whereSeparator: \.isNewline).map(String.init) ?? [])   // eigene Namen und Begriffe: eine Zeile je Wort
 
 /// Bevorzugte Erkennung: DictationTranscriber auf dauerhaft offenem Strom, lokal, ohne eingeschaltetes Diktat.
 /// Das Satzende bestimmt die App und schliesst dann mit finalize ab.

@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import skydive as S
 
-t_start = time.time(); S.log = lambda *a: None
+t_start = time.time(); S.log = lambda *a: None; S.NACHLESEN = 0
 
 
 def el(i, rolle, name, x, y, w=100, h=30, **k): return dict(element_index=i, element_token=f"s00000001:{i}", role=rolle, label=name, frame={"x": x, "y": y, "w": w, "h": h}, parent_index=0, actions=["AXPress"], **k)
@@ -275,7 +275,11 @@ def studio():
         c, _ = lauscher.accept(); angenommen.append(c)
         def bedienen(c=c):
             for _ in range(2):   # nach zwei Antworten legt der Server auf
-                if not c.recv(65536): return
+                d = b""
+                while not d.endswith(b"}"):   # Kopf und Rumpf koennen getrennt ankommen
+                    x = c.recv(65536)
+                    if not x: return
+                    d += x
                 r = b'data: {"choices":[{"delta":{"content":"a"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens_details":{"cached_tokens":5}}}\n\ndata: [DONE]\n\n'
                 c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(r) + r)
             c.close()
@@ -307,15 +311,22 @@ s.titel = "Probe"; s.befehl("enter druecken bitte sehr")
 assert versuche == ["press_key"] and klicks(cua) == ["8"], (versuche, cua.taten)
 assert "nimmt keine Tasten an" in txt(m.anfragen[1][-1]) and "gesperrt" in txt(m.anfragen[2][-1]) and m.denken[:2] == [0, S.DENKEN], txt(m.anfragen[2][-1])
 
-# nur vermutet wirkungslos: weitermachen, nicht sperren, aber sagen
+# nur vermutet wirkungslos: weitermachen, nicht sperren, dem Modell NICHT sagen (es klickte sonst doppelt)
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nklick 9\nfertig", "klick 8\nfertig", "fertig"); alt = s.c
 s.c = lambda w, **k: (alt(w, **k), {"structuredContent": {"effect": "suspected_noop"}})[1] if w == "click" else alt(w, **k)
-s.befehl("mach das"); assert klicks(cua)[:3] == ["8", "9", "8"] and "ohne Wirkung" in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
+s.befehl("mach das"); assert klicks(cua)[:3] == ["8", "9", "8"] and "ohne Wirkung" not in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
+
+s, cua, m, aus, _ = baue(NAMEN, "Ich sehe keine gemalten Knoepfe.\n", "klick 8\nfertig", "fertig"); s.befehl("klick auf den gemalten Knopf")
+assert klicks(cua) == ["8"] and not any("sag" in d for d in aus) and "nur mit Befehlszeilen" in txt(m.anfragen[1][-1]) and "Fehlgeschlagen" not in txt(m.anfragen[1][-1]), (aus, txt(m.anfragen[1][-1]))
+
+# wirkungsloser Klick: kein zweites Mal (ausser Wiederholen ist verlangt)
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "klick 8\nfertig", "fertig"); s.befehl("klick auf Kalender")
+assert klicks(cua) == ["8"] and "gesperrt" in txt(m.anfragen[2][-1]), (klicks(cua), txt(m.anfragen[2][-1]))
 
 # 15) Schleifenbremse: dieselbe Folge zum zweiten Mal wird nicht zu Ende ausgefuehrt; nach wenigen erfolglosen Runden Klartext statt weiter probieren
 assert S.wiederholt(["klick 1", "taste return"] * 2) and S.wiederholt(["klick 1"] * 4) and not S.wiederholt(["klick 1"] * 3) and not S.wiederholt(["taste tab"] * 6) and not S.wiederholt(["klick 1", "klick 2", "klick 1"])
-s, cua, m, aus, _ = baue(NAMEN, "klick 8\ntaste tab\nklick 8\ntaste tab\nklick 9\nfertig", "fertig"); s.befehl("mach das")
-assert klicks(cua) == ["8", "8"] and "wiederholst dich" in txt(m.anfragen[1][-1]) and m.denken[1] == S.DENKEN, (klicks(cua), txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\ntaste tab\nweiter", "klick 8\ntaste tab\nklick 9\nfertig", "fertig"); s.befehl("mach das")
+assert klicks(cua) == ["8", "8"] and "wiederholst dich" in txt(m.anfragen[2][-1]) and m.denken[2] == S.DENKEN, (klicks(cua), txt(m.anfragen[2][-1]))
 s, cua, m, aus, _ = baue(NAMEN, *["klick 8\nfertig"] * 4); s.befehl("klick viermal auf Kalender"); assert "wiederholst" not in str(m.anfragen), "verlangtes Wiederholen"
 s, cua, m, aus, _ = baue(NAMEN, *[f"klick {i}\nweiter" for i in (1, 2, 6, 7, 8, 9, 1, 2, 6, 7)]); s.befehl("such es")
 assert len(m.anfragen) == S.AUFGEBEN and aus[-2]["sag"].startswith("Ich komme hier nicht weiter"), (len(m.anfragen), aus[-3:])
@@ -341,6 +352,61 @@ for satz in ("geh zum Kalender", "öffne den Kalender", "mach die Tür auf", "ö
 import ast
 listen = {z.targets[0].id: ast.literal_eval(z.value) for z in ast.parse((Path(__file__).resolve().parent.parent / "pruefung_gemeint.py").read_text()).body if isinstance(z, ast.Assign) and getattr(z.targets[0], "id", "") in ("NEIN", "NEIN2", "NEIN3", "GESPRAECH")}
 assert len(listen) == 4 and not [x for l in listen.values() for x in l if S.sofort(x, "Google Chrome", True)]
+
+# 18) Befunde der unabhaengigen Pruefung 22.12.2026 abends
+# mehrzeiliger Text mit echten Umbruechen: nichts geht verloren, der naechste Befehl bleibt ein Befehl
+s, cua, m, aus, _ = baue(NAMEN, "taste cmd+a\nschreib Testbrief\nKundennummer: 5\n\nviele Gruesse\n- erster Punkt\nApp Store\nklick 8\nfertig", "fertig"); s.befehl("x")
+assert "".join(k["text"] for w, k in cua.taten if w == "type_text") == "Testbrief\nKundennummer: 5\n\nviele Gruesse\n- erster Punkt\nApp Store" and klicks(cua) == ["8"], cua.taten
+s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Hallo\nfertig\n"); s.befehl("schreib Hallo"); assert [k["text"] for w, k in cua.taten if w == "type_text"] == ["Hallo"], cua.taten
+assert S.ist_befehl("taste return") and S.ist_befehl("sag Erledigt.") and not S.ist_befehl("klick hier fuer mehr") and not S.ist_befehl("Fertig ist es") and not S.ist_befehl("fertig werden wir nie")
+# Plustaste; nur Zusatztasten sind keine Aktion
+assert S.taste_norm("cmd++") == "cmd+plus" and S.taste_norm("cmd+ +".replace(" ", "")) == "cmd+plus" and S.taste_norm("+") == "plus"
+s, cua, m, aus, _ = baue(NAMEN, "taste cmd\nfertig", "fertig"); s.befehl("x"); assert not cua.taten and "braucht eine Taste" in txt(m.anfragen[1][-1])
+# ersetze setzt den Wert (auch im Auswahlmenue), tippe auf ein Auswahlmenue ebenso
+for zeile_ in ("ersetze 2 Hamburg", "tippe 2 Hamburg"):
+    s, cua, m, aus, _ = baue(["Eins", "Land"], zeile_ + "\nfertig", "fertig"); cua.elemente[2]["role"] = "AXPopUpButton"; s.befehl("x")
+    assert [(w, k["value"]) for w, k in cua.taten] == [("set_value", "Hamburg")], (zeile_, cua.taten)
+# "klick, schau" in einer Antwort: die Liste wird nach dem Klick neu gelesen
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nschau\nweiter", "fertig"); alt = s.c
+s.c = lambda w, **k: (w == "click" and cua.elemente.append(el(60, "AXButton", "Neuer Monat", 500, 300)), alt(w, **k))[1]
+s.befehl("x"); assert "Neuer Monat" in txt(m.anfragen[1][-1]) and "nichts geaendert" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# geplante Folgen in EINER Antwort laufen durch; "einmal"/"nochmal" schalten die Bremse nicht ab
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nklick 9\nklick 8\nklick 9\nfertig", "fertig"); s.befehl("tipp 8989"); assert klicks(cua) == ["8", "9", "8", "9"], klicks(cua)
+assert not S.MEHRFACH.search("klick einmal auf Hilfe") and not S.MEHRFACH.search("nochmal") and S.MEHRFACH.search("klick dreimal") and S.MEHRFACH.search("klick 3 mal")
+assert S.wiederholt(["klick 1"] * 6, 0) and not S.wiederholt(["klick 1", "klick 2"] * 2, 0) and S.wiederholt(["klick 1", "klick 2"] * 2, 2)
+# unbekannter Fehlercode: gesprochen wird Deutsch, das Modell bekommt die Meldung der Steuerung
+s, cua, m, aus, _ = baue(NAMEN, "menue Darstellung > X\nfertig", "fertig"); alt = s.c
+s.c = lambda w, **k: {"isError": True, "content": [{"type": "text", "text": 'Items there: "Vergrößern"'}]} if w == "invoke_menu" else alt(w, **k)
+s.titel = "Probe"; s.befehl("x"); assert "abgelehnt (Fehler: Items there" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# weggerollte Web-Elemente (1 Punkt hoch) stehen in der Liste
+s, cua, m, aus, _ = baue(NAMEN); cua.elemente.append(el(60, "AXButton", "Oben weg", 200, 50, 90, 1, in_web_content=True)); cua.elemente.append(el(61, "AXButton", "Unten weg", 200, 649, 90, 1, in_web_content=True))
+z = s.blick().text; assert '"Oben weg" [weiter oben]' in z and '"Unten weg" [weiter unten]' in z, z
+# Fensterrahmen
+M = [(0, 0, 2000, 1030)]; b = dict(x=100, y=100, width=800, height=600)
+assert S.rahmen("rechts", b, M)["x"] == 400 and S.rahmen("linke haelfte", b, M) == dict(x=0, y=30, width=1000, height=1000)
+assert S.rahmen("gross", b, M) == dict(x=0, y=30, width=2000, height=1000)
+# altes Nachwaermen ueberschreibt nichts; Programmwechsel mitten im Satz verwirft die alte Ansicht
+s, cua, m, aus, _ = baue(NAMEN); alt = s.blick
+s.blick = lambda *a, **k: (setattr(s, "gen", s.gen + 1), alt(*a, **k))[1]; s.vorwaermen(); assert s.vorblick is None
+s.blick = alt; s.start(); ruhe(s); v = s.vorblick[1]; s.vorn(8); ruhe(s); assert s.vorblick and s.vorblick[1] is not v
+# "Such nach ..." ist mit dem Tippen allein nicht erledigt
+for satz, runden in (("such nach Berlin", 2), ("schick Anna Berlin", 2)):
+    s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Berlin", "fertig"); s.c = mit_wert(cua); s.befehl(satz); assert len(m.anfragen) == runden, (satz, len(m.anfragen))
+# cmd+end gibt es nicht; ein schmales Fenster ohne Titel ist nicht "das Fenster"
+assert S.taste_norm("cmd+end") == "cmd+down"
+s, cua, m, aus, _ = baue(NAMEN); alt = s.c
+def mit_leiste(w, **k):
+    r = alt(w, **k)
+    if w == "list_windows": r["structuredContent"]["windows"].append(dict(r["structuredContent"]["windows"][0], window_id=10, title="", z_index=5, bounds=dict(x=600, y=60, width=300, height=56)))
+    return r
+s.c = mit_leiste; assert s.fenster()["window_id"] == 9
+# viele Bildrunden: nur die alten Bilder fallen weg, die Pruefanweisung bleibt
+s, cua, m, aus, _ = baue(NAMEN, *["schau\nweiter"] * 5, "fertig"); s.befehl("schau oft")
+letzte = m.anfragen[-1]; assert sum(isinstance(x["content"], list) for x in letzte) <= 4 and len(letzte) > 10, [type(x["content"]).__name__ for x in letzte]
+
+# nach Rechtsklick keine geratenen Nummern: erst neu hinsehen; ein Satz ist keine Beschriftung
+s, cua, m, aus, _ = baue(NAMEN, "rechts 8\nklick 9\nfertig", "fertig"); s.befehl("rechtsklick kalender"); assert klicks(cua) == ["8"] and len(m.anfragen) == 2, cua.taten
+s, cua, m, aus, _ = baue(["Eins"], "Es steht nichts in der Mitte."); v = s.blick(); s.schnitt = lambda d, *a: d; assert s.beschriftung(v, (200, 200)) == ""
 
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(); zu = threading.Event()
