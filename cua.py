@@ -1,5 +1,5 @@
 """Eine dauerhafte Verbindung zu cua-driver (MCP ueber stdio), mit Zeitlimit und Neustart bei Haengern und session_ended."""
-import json, os, queue, subprocess, threading, time
+import ctypes, json, os, queue, subprocess, threading, time
 
 
 class Cua:
@@ -34,6 +34,14 @@ class Cua:
             if z is None: raise BrokenPipeError("cua-driver beendet")
             d = json.loads(z)
             if d.get("id") == s.n: return d.get("result") or d
+
+    def ablage_stand(s):
+        """Aenderungszaehler der Zwischenablage (ohne ihren Inhalt zu lesen)."""
+        ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit"); o = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        o.objc_getClass.restype = o.sel_registerName.restype = ctypes.c_void_p
+        o.objc_getClass.argtypes = o.sel_registerName.argtypes = [ctypes.c_char_p]
+        ruf = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", o))
+        return ruf(ruf(o.objc_getClass(b"NSPasteboard"), o.sel_registerName(b"generalPasteboard")), o.sel_registerName(b"changeCount"))
 
     def __call__(s, werkzeug, zeit=20, **a):
         with s.sperre:

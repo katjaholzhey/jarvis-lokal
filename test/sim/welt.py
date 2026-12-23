@@ -116,7 +116,7 @@ def app_mail(w):
     elif z["ordner"] == "Entwürfe": liste = [N("AXRow", f'{d["an"] or "(ohne Empfänger)"} - {d["betreff"]}') for a, d in z["ev"] if a == "entwurf"]
     else:
         def auf(m): m["gelesen"] = True; z.update(offen=m["id"], entwurf=None)
-        liste = [N("AXRow", ("Ungelesen: " if not m["gelesen"] else "") + f'{m["von"]} - {m["betreff"]}', klick=lambda m=m: auf(m), selected=z["offen"] == m["id"])
+        liste = [N("AXRow", ("Ungelesen: " if not m["gelesen"] else "") + ("Gekennzeichnet: " if m["markiert"] else "") + f'{m["von"]} - {m["betreff"]}', klick=lambda m=m: auf(m), selected=z["offen"] == m["id"])
                  for m in z["mails"] if (m["ordner"] == z["ordner"] or q) and all(x in f'{m["von"]} {m["betreff"]} {m["text"]}'.lower() for x in q.split())]
     tasten = {"cmd+n": neu, "cmd+r": antwort, "cmd+shift+r": lambda: antwort(True), "cmd+j": weiter, "cmd+return": senden, "cmd+s": speichern, "cmd+w": schliessen, "escape": schliessen,
               "cmd+f": lambda: w.fokus("suche"), "delete": loeschen, "cmd+delete": loeschen, "cmd+1": lambda: z.update(app="mail"), "cmd+2": lambda: w.nach_vorn("kal")}
@@ -166,7 +166,9 @@ def app_finder(w):
         for n in list(namen):
             if n in hier() and hier()[n] is not ziel: ziel[n] = hier().pop(n)
         z["wahl"] = []
-    def kopiere(): z["dateiablage"] = [(n, copy.deepcopy(hier()[n])) for n in z["wahl"] if n in hier()]
+    def kopiere():
+        z["dateiablage"] = [(n, copy.deepcopy(hier()[n])) for n in z["wahl"] if n in hier()]
+        if z["dateiablage"]: w.ablage += 1
     def einfuegen():
         for n, i in z["dateiablage"]: hier()[frei(hier(), n)] = copy.deepcopy(i)
     def bewege_ein():
@@ -179,6 +181,16 @@ def app_finder(w):
     def leeren():
         def los(): z["ev"].append(("endgueltig", sorted(z["fs"]["Papierkorb"]))); z["fs"]["Papierkorb"].clear()
         w.dialog("Möchtest du den Papierkorb wirklich leeren? Das kann nicht widerrufen werden.", [("Papierkorb entleeren", los), ("Abbrechen", None)])
+    def gehe():
+        f = {"Gehe zu Ordner": ""}
+        def los():
+            p = [{"documents": "Dokumente", "desktop": "Schreibtisch"}.get(x.lower(), x) for x in f["Gehe zu Ordner"].strip().split("/") if x]
+            p = p[next((i for i, x in enumerate(p) if x in z["fs"]), len(p)):]
+            d = z["fs"]
+            for x in p: d = d.get(x) if isinstance(d, dict) else None
+            if p and isinstance(d, dict): geh(*p)
+            else: w.dialog("Der Ordner wurde nicht gefunden.", [("OK", None)])
+        w.dialog("Gehe zu Ordner", [("Öffnen", los)], f)
     def kontext(n):
         if n not in z["wahl"]: z["wahl"] = [n]
         z["menu"] = [("Öffnen", lambda: oeffne(n)), ("Umbenennen", umben), ("Duplizieren", doppelt), ("Kopieren", kopiere), ("In den Papierkorb legen", weg)] + \
@@ -206,7 +218,7 @@ def app_finder(w):
     tasten = {"return": ret, "escape": lambda: z.update(umbenennen=None, wahl=[]), "cmd+shift+n": neuer_ordner, "cmd+delete": weg, "cmd+d": doppelt, "cmd+c": kopiere, "cmd+v": einfuegen, "cmd+option+v": bewege_ein,
               "cmd+a": lambda: z.update(wahl=sorted(hier())), "cmd+shift+d": lambda: geh("Schreibtisch"), "cmd+option+l": lambda: geh("Downloads"), "cmd+shift+o": lambda: geh("Dokumente"),
               "cmd+up": lambda: len(z["pfad"]) > 1 and geh(*z["pfad"][:-1]), "cmd+[": lambda: len(z["pfad"]) > 1 and geh(*z["pfad"][:-1]), "cmd+down": lambda: z["wahl"] and oeffne(z["wahl"][0]), "cmd+o": lambda: z["wahl"] and oeffne(z["wahl"][0]),
-              "cmd+f": lambda: w.fokus("suche"), "cmd+shift+delete": leeren}
+              "cmd+f": lambda: w.fokus("suche"), "cmd+shift+delete": leeren, "cmd+shift+g": gehe}
     menue = {"neuer ordner": neuer_ordner, "duplizieren": doppelt, "in den papierkorb legen": weg, "papierkorb entleeren": leeren, "umbenennen": umben, "kopieren": kopiere, "einsetzen": einfuegen}
     return z["pfad"][-1], fest, liste, tasten, menue
 
@@ -244,7 +256,7 @@ def app_chrome(w):
     elif s == "formular":
         def anrede(): z["menu"] = [(a, lambda a=a: f.update(Anrede=a)) for a in ("Frau", "Herr", "Keine Angabe")]
         def ab(): z["ev"].append(("formular", dict(f))); tab().update(seite="danke")
-        web = [N("AXHeading", "Kontaktformular"), N("AXPopUpButton", "Anrede " + (f["Anrede"] or "bitte wählen"), klick=anrede)]
+        web = [N("AXHeading", "Kontaktformular"), N("AXPopUpButton", "Anrede " + (f["Anrede"] or "bitte wählen"), klick=anrede, waehle=("Anrede", f, ("Frau", "Herr", "Keine Angabe")))]
         web += [N("AXTextArea" if k == "Nachricht" else "AXTextField", {"Email": "E-Mail"}.get(k, k), feld=(f, k), fid=k, enter=None if k == "Nachricht" else ab, mehrzeilig=k == "Nachricht") for k in ("Vorname", "Nachname", "Email", "Nachricht")]
         web += [N("AXCheckBox", "Rundbrief erhalten", "1" if f["Rundbrief"] else "0", klick=lambda: f.update(Rundbrief=not f["Rundbrief"]))]
         web += [N("AXRadioButton", f"Rückruf {r}", "1" if f["Rueckruf"] == r else "0", klick=lambda r=r: f.update(Rueckruf=r)) for r in ("vormittags", "nachmittags")]
@@ -449,9 +461,10 @@ class Welt:
         if start: start(s.z)
         s.lesen, s.aktion, s.ablehnen, s.verzoegert = lesen, aktion, dict(ablehnen or {}), verzoegert
         s.mass = 1.0
-        s.taten, s.tokens, s.gen, s.scroll, s.bei_tat, s.bei_vorn = [], {}, 0, 0, lambda: None, lambda pid: None
+        s.taten, s.tokens, s.gen, s.scroll, s.ablage, s.bei_tat, s.bei_vorn = [], {}, 0, 0, 0, lambda: None, lambda pid: None
 
     # ---------- Helfer der Apps ----------
+    def ablage_stand(s): return s.ablage   # wie Cua: Aenderungszaehler, damit der Kern ein wirkungsloses cmd+c merkt
     def mail(s, i): return next((m for m in s.z["mails"] if m["id"] == i), None)
     def dialog(s, text, knoepfe, felder=None):
         s.z["dlg"] = dict(app=s.z["app"], text=text, knoepfe=knoepfe, felder=felder or {}, seit=time.time())
@@ -581,7 +594,7 @@ class Welt:
             app = next((k for k, p in PID.items() if p == a.get("pid")), None)
             if app: s.nach_vorn(app)
             return None
-        if werkzeug == "clipboard_write": z["zwischen"] = a.get("text", ""); return None
+        if werkzeug == "clipboard_write": z["zwischen"] = a.get("text", ""); s.ablage += 1; return None
         if werkzeug == "move_cursor": return None
         if werkzeug in ("click", "double_click", "right_click", "set_value", "type_text"):
             n = s.tokens.get(a.get("element_token"))
@@ -594,7 +607,11 @@ class Welt:
                     return None
                 n = s.treffer(a)
                 if n is None: z["menu"] = None; return None
-            if werkzeug == "set_value": return s.schreibe(n, a.get("value", ""), ersetzen=True)
+            if werkzeug == "set_value":
+                if n and n.get("feld"): return s.schreibe(n, a.get("value", ""), ersetzen=True)
+                _, d, werte = n.get("waehle", ("", {}, ())) if n else ("", {}, ())   # Auswahlmenue waehlen; sonst nie ins fokussierte Feld schreiben
+                if a.get("value") not in werte: return "value_not_settable"
+                d[n["waehle"][0]] = a["value"]; return None
             if werkzeug == "type_text": return s.schreibe(n, a.get("text", ""))
             if n is None: return None
             if z["dlg"] and z["dlg"]["app"] == z["app"] and not n.get("blatt"): return None   # hinter einem Sheet passiert nichts
@@ -646,10 +663,14 @@ class Welt:
         else: n = s.feld_im_fokus()
         if not n: return None   # Tasten ins Leere: wie im echten Leben keine Meldung
         d, k = n["feld"]; alles = z["fokus"][2]; n.get("vor") and n["vor"]()
+        if ersetzen: d[k] = text; z["fokus"] = (z["app"], z["fokus"][1], False); return None   # set_value setzt nur den Wert, drueckt nie Enter
         for i, stueck in enumerate(text.split("\n")):
-            if i and not n.get("mehrzeilig"): s.taste("return"); n = s.feld_im_fokus(); d, k = n["feld"] if n else (d, k); alles = z["fokus"][2] if z["fokus"] else False
+            if i and not n.get("mehrzeilig"):
+                s.taste("return"); n = s.feld_im_fokus()
+                if not n: return None   # nach Enter ist kein Feld mehr da: der Rest geht ins Leere
+                d, k = n["feld"]; alles = z["fokus"][2]
             elif i: d[k] = d[k] + "\n"
-            d[k] = ("" if alles or ersetzen else str(d[k])) + stueck; alles = ersetzen = False
+            d[k] = ("" if alles else str(d[k])) + stueck; alles = False
         if z["fokus"]: z["fokus"] = (z["app"], z["fokus"][1], False)
         return None
 
@@ -660,13 +681,16 @@ class Welt:
         if t == "cmd+tab": s.nach_vorn(z["vorher_app"]); return None
         d = z["dlg"]
         if d and d["app"] == z["app"]:
+            if "Sichern als" in d["felder"]:   # "Gehe zu Ordner" im Sichern-Blatt: der Dateiname bleibt
+                if t == "cmd+shift+g": d["felder"]["Gehe zu Ordner"] = ""; s.fokus("dlg:Gehe zu Ordner", alles=True); return None
+                if t in ("return", "escape") and "Gehe zu Ordner" in d["felder"]: del d["felder"]["Gehe zu Ordner"]; s.fokus("dlg:Sichern als", alles=True); return None
             if t == "return": s.knopf(d, 0); return None
             if t == "escape": z["dlg"] = None; return None
         if f:
             dd, k = f["feld"]; alles = z["fokus"][2]
             if t == "cmd+a": z["fokus"] = (z["app"], f["fid"], True); return None
-            if t == "cmd+c" and alles: z["zwischen"] = str(dd[k]); return None
-            if t == "cmd+x" and alles: z["zwischen"] = str(dd[k]); dd[k] = ""; return None
+            if t == "cmd+c" and alles: z["zwischen"] = str(dd[k]); s.ablage += 1; return None
+            if t == "cmd+x" and alles: z["zwischen"] = str(dd[k]); dd[k] = ""; s.ablage += 1; return None
             if t == "cmd+v": return s.schreibe(f, z["zwischen"])
             if t == "delete": f.get("vor") and f["vor"](); dd[k] = "" if alles else str(dd[k])[:-1]; z["fokus"] = (z["app"], f["fid"], False); return None
             if t == "return" and f.get("enter"): f["enter"](); return None

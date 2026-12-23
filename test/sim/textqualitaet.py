@@ -12,7 +12,7 @@ SCHREIB = re.compile(r"\b(seperat|wiederspr\w+|vorraus\w*|nähmlich|einzigste|St
 
 def grob(text):
     """Immer: Ersatzschreibungen und Platzhalter. Dateinamen und Adressen zaehlen nicht."""
-    t = " ".join(w for w in text.split() if "@" not in w and not re.search(r"\w[._]\w", w))
+    t = " ".join(w for w in text.split() if not re.search(r"[@=(]|\w[._]\w", w))   # Adressen, Dateinamen, Formeln
     f = []
     if m := ERSATZ.search(t): f.append(("Umlaut-Ersatz", m[0]))
     if m := PLATZHALTER.search(text): f.append(("Platzhalter", m[0]))
@@ -24,7 +24,7 @@ def fein(text, soll=(), woertlich=None, satz=True):
     fehlt = [s for s in soll if not re.search(s, text, re.I)]
     if fehlt: f.append(("Inhalt fehlt", ", ".join(fehlt)))
     if m := SCHREIB.search(text): f.append(("Rechtschreibung", m[0]))
-    anfang = re.findall(r"(?:^|[.!?]\s+|\n\n)([a-zäöü]\w*)", text) if satz else []
+    anfang = re.findall(r"(?:^|[.!?]\s+)([a-zäöü]\w*)", text) if satz else []   # nach Leerzeile darf klein weitergehen (Anrede mit Komma)
     if anfang or KLEIN.search(" ".join(w for w in text.split() if "@" not in w and "." not in w[:-1])): f.append(("Groß-/Kleinschreibung", (anfang or [KLEIN.search(text)[0] if KLEIN.search(text) else ""])[0]))
     if satz and (not re.search(r"[.!?]", text) or re.search(r" [,.!?]|,,|(?<!\.)\.\.(?!\.)", text)): f.append(("Satzzeichen", text[-30:]))
     if woertlich:

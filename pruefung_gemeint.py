@@ -6,16 +6,20 @@ NEIN = ["Ich glaube wir sollten das Angebot nächste Woche rausschicken", "Kanns
 JA2 = ["Drück mal auf neue Aufgabe", "Geh zurück auf die vorige Seite", "Mach den Posteingang auf", "Such nach Hotels in Leipzig", "Starte den Rechner", "Wie heißt das Fenster hier?", "Markier den Eintrag Angebot prüfen", "Blätter nach unten", "Lade die Seite neu", "Tipp oben Bahn Punkt de ein"]
 NEIN2 = ["Klick, und dann war alles weg", "Wir gehen nachher noch zusammen essen", "Sag ihr bitte liebe Grüße", "Nein, das ist mir zu teuer", "Öffnest du morgen das Büro oder soll ich?", "Such dir einfach einen Termin aus", "Ich suche schon den ganzen Tag meinen Schlüssel", "Scrollen die Leute überhaupt so weit runter?", "Teams ging heute früh wieder nicht", "Schreib mir, wenn du da bist", "Okay super, danke dir", "Mach mal bitte einen Kaffee", "Dann klicken die Kunden auf Senden und fertig", "Kannst du mich kurz zurückrufen", "Hol mir mal den Ordner aus dem Regal"]
 JA3 = ["Wie spät ist es", "Was ist die Hauptstadt von Portugal", "Wie viel sind 19 Prozent von 240", "Übersetz mir mal Rechnung ins Englische", "Tab schließen bitte", "Minimier das Fenster", "Welches Datum haben wir", "Lies mir den Titel vor"]
-NEIN3 = ["Wie war dein Wochenende", "Was kostet das bei euch", "Wann kommst du heute", "Wie gehts dir", "Hast du das Angebot gesehen", "Was hat sie denn gesagt", "Tschüss, bis morgen", "Warte, ich schau mal kurz nach", "Das sind ungefähr 200 Leute", "Wer kommt denn alles zum Termin"]
+NEIN3 = ["Wie war dein Wochenende", "Was kostet das bei euch", "Wann kommst du heute", "Wie gehts dir", "Hast du das Angebot gesehen", "Was hat sie denn gesagt", "Tschüss, bis morgen", "Warte, ich schau mal kurz nach", "Das sind ungefähr 200 Leute", "Wer kommt denn alles zum Termin", "Wo bleibt er denn so lange", "Was wollen die denn noch alles", "Haben alle schon zugesagt"]
 # Folgesaetze nach einer Handlung oder Antwort (mit Kontext), und Gespraeche trotz Kontext
 KONTEXT = "vor 6 Sekunden getan: klick Auftrag Kirsche"
 FOLGE = ["Mach das nochmal", "Nein, das andere", "Den darunter", "Und jetzt weiter", "Doch nicht", "Und auf Speichern", "Nimm den nächsten", "Ja, mach", "Noch eins weiter", "Und dann senden", "Nochmal zurück", "Den rechts daneben", "Weiter runter", "Jetzt den ersten", "Und das Datum dahinter"]
 GESPRAECH = ["Hast du schon gegessen", "Ja genau, das habe ich ihr auch gesagt", "Kannst du mir morgen die Unterlagen mitbringen", "Wie war dein Wochenende", "Okay super, danke dir", "Ich glaube wir sollten das Angebot nächste Woche rausschicken", "Ruf mich später nochmal zurück", "Kannst du bitte die Tür zumachen", "Wann kommst du heute", "Mach mal bitte einen Kaffee", "Was hat sie denn gesagt", "Tschüss, bis morgen", "Das ist mir zu teuer", "Ich schreib ihm gleich", "Wir gehen nachher noch zusammen essen"]
+# Mit offenem Fenster (erfunden): Diktate, Kaeufe, Fragen zum Sichtbaren gegen Saetze an Menschen, die wie Befehle klingen
+SCHIRM = "Google Chrome, Laden fuer Buerobedarf: Stuehle, Schreibtischlampe 39 Euro, In den Warenkorb, Zur Kasse, Kontakt, Suchen, Antworten, Kalender, Speichern, Termin Inventur Freitag 9 Uhr"
+JA4 = ["Leg die Lampe in den Korb", "Kauf die Lampe", "Was kostet die Lampe?", "Wann ist die Inventur?", "Sichere die Seite als Angebot Lampen", "Diktat: Guten Tag Herr Kurz, ich komme morgen etwas spaeter, bitte fangen Sie ohne mich an", "Schreib Paula, dass die Stuehle da sind, noch nicht senden", "Verschieb die Inventur auf 10 Uhr", "Ant Worten", "Frag im Chat, ob jemand die Lampe braucht"]
+NEIN4 = ["Kaufst du nachher noch Milch?", "Leg die Lampe bitte in meinen Kofferraum", "Schickst du Paula nachher die Rechnung?", "Er hat die Lampe schon bestellt", "Sag deiner Mutter liebe Gruesse von mir", "Was kostet bei euch eigentlich die Miete?", "Wann hast du morgen Feierabend?", "Ich bestelle das gleich selber", "Verschieben wir unser Treffen auf zehn?", "Trag mir bitte mal die Kiste hoch", "Die Lampe im Flur ist kaputt", "Kannst du das Fenster zumachen, es zieht"]
 S.tunnel()
 
 
-def messe(t, kontext=""):
-    a = time.time(); r = bool(S.sofort(t, "Google Chrome", True)) or S.gemeint(t, kontext); zeiten.append(time.time() - a); return r
+def messe(t, kontext="", schirm=""):
+    a = time.time(); r = bool(S.sofort(t, "Google Chrome", True)) or S.gemeint(t, kontext, schirm=schirm); zeiten.append(time.time() - a); return r
 
 
 zeiten = []; alle_ja = alle_n = treffer = falsch = 0
@@ -24,6 +28,9 @@ for runde, ja, nein in ((1, JA, NEIN), (2, JA2, NEIN2), (3, JA3, NEIN3)):
     treffer += len(ja) - len(v); alle_ja += len(ja); falsch += len(w); alle_n += len(nein)
     print(f"Runde {runde}: Befehle erkannt {len(ja) - len(v)}/{len(ja)}, Gespraech ignoriert {len(nein) - len(w)}/{len(nein)}\n  uebersehen: {v}\n  faelschlich: {w}")
 print(f"GESAMT ohne Kontext: Befehle {treffer}/{alle_ja}, falsche Ausloeser {falsch}/{alle_n}")
+for name, ja, nein, da in (("mit offenem Fenster", JA4, NEIN4, SCHIRM), ("Fenster offen, alte Gespraechssaetze", [], NEIN + NEIN2 + NEIN3, SCHIRM)):
+    v = [t for t in ja if not messe(t, schirm=da)]; w = [t for t in nein if messe(t, schirm=da)]
+    print(f"{name}: Befehle {len(ja) - len(v)}/{len(ja)}, falsche Ausloeser {len(w)}/{len(nein)}\n  uebersehen: {v}\n  faelschlich: {w}")
 v = [t for t in FOLGE if not messe(t, KONTEXT)]; w = [t for t in GESPRAECH if messe(t, KONTEXT)]; o = [t for t in FOLGE if not messe(t)]
 print(f"Folgesaetze mit Kontext: {len(FOLGE) - len(v)}/{len(FOLGE)} (ohne Kontext {len(FOLGE) - len(o)}/{len(FOLGE)}) | Gespraech trotz Kontext faelschlich {len(w)}/{len(GESPRAECH)}\n  uebersehen: {v}\n  faelschlich: {w}")
 print(f"Median {sorted(zeiten)[len(zeiten) // 2]:.2f}s je Entscheidung")

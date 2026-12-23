@@ -260,6 +260,17 @@ def selbsttest():
     w = W.Welt("edit", lesen=0, aktion=0, verzoegert=.2); hat_blatt = lambda: any(e["role"] == "AXSheet" for e in w("get_window_state", pid=W.PID["edit"])["structuredContent"]["elements"])
     assert not hat_blatt(); w("hotkey", keys=["cmd", "s"]); assert not hat_blatt(); time.sleep(.25); assert hat_blatt()
     assert W.zeichne()[:4] == b"\x89PNG" and len(W.Welt("mail", fuelle=320, lesen=0)("get_window_state", pid=W.PID["mail"])["structuredContent"]["elements"]) > 320
+    assert (teil("mail-oeffnen"), teil("probe-5")) == ("ueb", "pruef"), "Aufteilung hat sich geaendert"
+    w = W.Welt("teams", lesen=0, aktion=0); w.schreibe(next(n for n in w.baum()[2] if n.get("fid") == "nachricht"), "a\nb", ersetzen=True)
+    assert w.z["chatfeld"]["text"] == "a\nb" and not w.z["ev"], "set_value drueckt Enter"
+    w = W.Welt("finder", lesen=0, aktion=0); spiele(w, "k:Bericht.docx; s:return"); w("type_text", text="a\nb\nc")
+    spiele(w, "s:cmd+shift+g; w:~/Dokumente/Rechnungen; s:return"); assert w.z["pfad"] == ["Dokumente", "Rechnungen"], "Gehe zu Ordner"
+    w = W.Welt("edit", lesen=0, aktion=0); spiele(w, "s:cmd+n; w:x; s:cmd+s; s:cmd+shift+g; w:~/Dokumente; s:return; s:return"); assert list(w.z["gesichert"]) == ["Unbenannt"], "Gehe zu im Sichern-Blatt"
+    w = W.Welt("chrome", lesen=0, aktion=0); w.z["tabs"][0]["seite"] = "formular"; e = w.baum()[1]
+    w("set_value", element_token=next(x for x in e if x["role"] == "AXPopUpButton")["element_token"], value="Frau"); assert w.z["form"]["Anrede"] == "Frau" and not w.z["form"]["Vorname"], "Auswahlmenue"
+    w = W.Welt("teams", lesen=0, aktion=0); spiele(w, "s:cmd+c"); leer = w.ablage_stand()
+    spiele(w, "k:Nachricht eingeben; w:x; s:cmd+a; s:cmd+c"); assert (leer, w.ablage_stand()) == (0, 1), "Zwischenablage-Zaehler"
+    w = W.Welt("finder", lesen=0, aktion=0); spiele(w, "k:Bericht.docx; s:cmd+c"); assert w.ablage_stand() == 1, "Zwischenablage-Zaehler Finder"
     try: kernprobe()
     except Exception as e: fehler.append(f"Kern-Anbindung: {type(e).__name__} {e}")
     print(f"Selbsttest: {len(ALLE)} Szenarien, {len(fehler)} Fehler, {time.time() - t:.1f} s")
@@ -271,7 +282,7 @@ def kernprobe():
     """Jede Handlungsart einmal durch den echten Kern mit Attrappen-Modell: die Welt muss so antworten, wie der Kern es erwartet."""
     for app, zeilen, soll in (("finder", "app Outlook\nfertig", lambda w: w.z["app"] == "mail"), ("finder", "fenster W1501\nfertig", lambda w: w.z["app"] == "finder"),
                               ("finder", "fenster W1502\nfertig", lambda w: w.z["app"] == "chrome"), ("mail", "klick 1\nfertig", lambda w: w.z["entwurf"] is not None),
-                              ("finder", "taste cmd+shift+n\ntippe 8 X\ntaste return\nfertig", None), ("finder", "rollen runter\nmenue Ablage > Neuer Ordner\nkopiere x\nzwischenablage\nfertig", lambda w: "Neuer Ordner" in w.z["fs"]["Schreibtisch"])):
+                              ("finder", "taste cmd+shift+n\nschreib X\ntaste return\nfertig", None), ("finder", "rollen runter\nmenue Ablage > Neuer Ordner\nkopiere x\nzwischenablage\nfertig", lambda w: "Neuer Ordner" in w.z["fs"]["Schreibtisch"])):
         w = W.Welt(app, lesen=0, aktion=0); LOGS.clear(); antworten = [zeilen]
 
         class Strom:
@@ -283,6 +294,11 @@ def kernprobe():
         s.befehl("probe"); s.warm and s.warm.join(2)
         kaputt = [z for z in LOGS if z.startswith(("fehler", "aktion fehlgeschlagen", "lesen fehlgeschlagen"))]
         assert not kaputt and (soll is None or soll(w)), f"{zeilen!r}: {kaputt or w.z['app']}"
+
+
+def teil(kennung):
+    """Feste Aufteilung je Kennung, nie aendern: ein Viertel ist Pruefmenge (nur Zahlen), der Rest Uebungsmenge."""
+    return "pruef" if int(hashlib.sha1(kennung.encode()).hexdigest(), 16) % 4 == 0 else "ueb"
 
 
 # ---------- Bericht ----------
@@ -323,6 +339,7 @@ def bericht(erg, kopf):
         if e["fehler"]: z["fehlerkategorien"][e["fehler"]] = z["fehlerkategorien"].get(e["fehler"], 0) + 1
     z["fehlerkategorien"] = dict(sorted(z["fehlerkategorien"].items(), key=lambda x: -x[1]))
     z["einfach"] = kurz([e for e in erg if e["kat"] != "komplex"]); z["komplex"] = kurz([e for e in erg if e["kat"] == "komplex"])
+    if kopf.get("teil") == "pruef": erg = []   # Pruefmenge wird nie im Einzelnen gezeigt
     (HIER / f"bericht{kopf.get('name', '')}.json").write_text(json.dumps(dict(zusammenfassung=z, laeufe=erg), ensure_ascii=False, indent=1))
     md = ["# Jarvis-Simulator", "", *[f"- {k}: {v}" for k, v in z.items()], "", "| Szenario | ok | Runden | ms erste | s | Mensch s | Verh. | Fehler |", "|---|---|---|---|---|---|---|---|"]
     md += [f"| {e['id']} | {'ja' if e['bestanden'] else 'NEIN'} | {e['runden']} | {e['ms_erste']} | {e['s_gesamt']} | {e['s_mensch']} | {e['verhaeltnis']} | {e['fehler'] or ('zu langsam' if (e['verhaeltnis'] or 0) > 1 else '')} |" for e in erg]
@@ -337,7 +354,7 @@ def bericht(erg, kopf):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--wiederhole", type=int, default=1)
+    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--wiederhole", type=int, default=1)
     for x in ("--schnell", "--selbsttest", "--parallel", "--taste"): a.add_argument(x, action="store_true")
     a.add_argument("--denken", choices=DENKARTEN, default="kern"); a.add_argument("--vergleich", action="store_true", help="Langaufgaben + 20 gemischte")
     a = a.parse_args()
@@ -347,10 +364,11 @@ if __name__ == "__main__":
     try: urllib.request.urlopen(f"http://{S.HOST}:{S.PORT}/health", timeout=5)
     except OSError: sys.exit("Studio nicht erreichbar (Tunnel 18081).")
     wahl = [s for s in ALLE if not a.nur or re.search(a.nur, s["id"] + " " + s["kat"])] * a.wiederhole
+    if a.teil: wahl = [s for s in wahl if teil(s["id"]) == a.teil]
     if a.vergleich: wahl = [s for s in wahl if s["kat"] == "komplex" or s["id"] in GEMISCHT]
     if a.taste: wahl = [dict(s, frei=False) for s in wahl]   # Sprechtaste: ohne den Filter "gilt das dem Computer?"
     kern = Path(S.__file__)
-    kopf = dict(datum=time.strftime("%d.%m.%Y %H:%M"), modell=S.Strom.modell(), kern_sha=hashlib.sha1(kern.read_bytes()).hexdigest()[:10], schnell=a.schnell, parallel=a.parallel, sprechtaste=a.taste, denken=a.denken, kern_denken=S.DENKEN, name=f"-{a.denken}" if a.denken != "kern" else "")
+    kopf = dict(datum=time.strftime("%d.%m.%Y %H:%M"), modell=S.Strom.modell(), kern_sha=hashlib.sha1(kern.read_bytes()).hexdigest()[:10], schnell=a.schnell, parallel=a.parallel, sprechtaste=a.taste, denken=a.denken, kern_denken=S.DENKEN, teil=a.teil, name=(f"-{a.teil}" if a.teil else "") + ("-auswahl" if a.nur else "") + (f"-{a.denken}" if a.denken != "kern" else ""))
     erg = []
     with Studio():   # eine Sperre fuer den ganzen Lauf, wie ein Auftrag des lokalen Agenten (unter dessen 30 Minuten Wartezeit)
         for i, sz in enumerate(wahl, 1):
@@ -358,7 +376,7 @@ if __name__ == "__main__":
             except Exception:
                 e = dict(textfehler=[], teilziele=teilziele(sz, W.start_zustand(), ""), kompakt=False, vierzig=False, id=sz["id"], kat=sz["kat"], saetze=sz["saetze"], bestanden=False, fehler="Absturz", ok_zustand=False, verboten=[], runden=0, runden_max=sz["runden"], ms_erste=None, s_gesamt=0, s_mit_sprechen=0, s_mensch=0,
                          verhaeltnis=None, verhaeltnis_ohne_sprechen=None, aktionen=[], werkzeuge=[], je_satz=[], fragen=[], geaendert=[], modell=[], protokoll=traceback.format_exc().splitlines()[-6:])
-        erg.append(e); tz = e.get("teilziele"); print(f"{i:3}/{len(wahl)} {e['id']:24} {f'{sum(t[1] for t in tz)}/{len(tz)} ' if tz else ''} {'ok  ' if e['bestanden'] else 'NEIN'} runden={e['runden']} erste={e['ms_erste']} s={e['s_gesamt']} {e['fehler'] or ''}", flush=True)
-        bericht(erg, kopf)
+            erg.append(e); tz = e.get("teilziele"); print(f"{i:3}/{len(wahl)} {e['id']:24} {f'{sum(t[1] for t in tz)}/{len(tz)} ' if tz else ''} {'ok  ' if e['bestanden'] else 'NEIN'} runden={e['runden']} erste={e['ms_erste']} s={e['s_gesamt']} {e['fehler'] or ''}", flush=True) if a.teil != "pruef" else print(f"{i:3}/{len(wahl)}", flush=True)
+            bericht(erg, kopf)
     z = bericht(erg, kopf)
     print(json.dumps(z, ensure_ascii=False, indent=1))

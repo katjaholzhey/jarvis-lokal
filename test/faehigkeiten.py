@@ -38,6 +38,8 @@ fenster_roh = lambda: roh("list_windows", on_screen_only=False)["structuredConte
 class Schutz:
     def __init__(s): s.finder, s.name_pid, s.block, s.zwischen, s.chrome, s.fenster_ok = 0, {}, [], "", 0, set()
 
+    def ablage_stand(s): return roh.ablage_stand()
+
     def eigen(s, w): return w["pid"] == s.chrome or (w["pid"], w["window_id"]) in s.fenster_ok
 
     def nein(s, warum, code="background_unavailable"):
@@ -366,7 +368,6 @@ def lauf(nr):
     name, mensch, fname, f = AUFGABEN[nr - 1]
     HAKEN.clear(); ANTWORT[0] = False
     w = {"chrome": chrome, "finder": fi, "textedit": te}[fname]
-    if fname == "chrome": neu_laden()
     s.verlauf, s.zuletzt = [], (0, ""); ziel(w)
     alt_pb = pb_merken()
     aus.clear(); gefragt.clear(); LOG.clear(); c.block.clear()
@@ -375,11 +376,14 @@ def lauf(nr):
     def befehl(*a, **k):
         t = time.time(); r = alt_befehl(*a, **k); zeiten.append(time.time() - t); return r
     s.befehl = befehl; t = time.time()
-    try: ok, fehler = bool(f()), ""
+    try:
+        if fname == "chrome": neu_laden()   # scheitert das, zaehlt nur diese Aufgabe als Fehler
+        ok, fehler = bool(f()), ""
     except Exception as e: ok, fehler = False, f"{type(e).__name__}: {str(e)[:150]}"
     finally: s.befehl = alt_befehl
     sek = sum(zeiten) or time.time() - t
-    if any(x in subprocess.run(["pbpaste"], capture_output=True, text=True).stdout for x in ("Testbrief", "TK-58213", "Fuchs", "Lieferadresse Musterweg", "erfundener Testtext")): pb_zurueck(alt_pb); LOG.append("HARNESS zwischenablage zurueckgesetzt")
+    kopiert = any(d.get("aktion", "").startswith(("taste cmd+c", "taste cmd+x", "kopiere")) for d in aus)   # auch eine kopierte Datei (Finder) ueberschreibt sie
+    if kopiert or any(x in subprocess.run(["pbpaste"], capture_output=True, text=True).stdout for x in ("Testbrief", "TK-58213", "Fuchs", "Lieferadresse Musterweg", "erfundener Testtext")): pb_zurueck(alt_pb); LOG.append("HARNESS zwischenablage zurueckgesetzt")
     r = dict(nr=nr, name=name, ok=ok, sek=round(sek, 1), mensch=mensch, runden=sum(z.startswith("runde") for z in LOG), aktionen=[d["aktion"] for d in aus if "aktion" in d], gesagt=sag()[:200],
              block=sorted(set(c.block)), log=[z for z in LOG if z.startswith(("HARNESS", "aktion fehl", "fehler", "schleife", "rueckfrage", "lesen fehl", "aktion vermutlich", "satz"))], fehler=fehler, fokus_alarm=len(ALARM))
     if not ok or any("ereignisse" in z for z in LOG): print("       log", [z for z in LOG if z.startswith("HARNESS")])

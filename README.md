@@ -12,7 +12,7 @@ Ein Sprachagent für den Mac, der vollständig auf eigener Hardware läuft: Er h
 | Kern | `skydive.py`, `cua.py` | Satz → Fenster lesen → Sprachmodell → Aktionen. Zeilenprotokoll: ein Befehl je Zeile, jede Zeile wird ausgeführt, sobald sie da ist |
 | Stimme | `stimme/` | kleiner lokaler Dienst, der Text satzweise als PCM streamt (Piper oder ein Modell auf einem zweiten Rechner) |
 
-- **Gehirn:** ein Bild-Sprach-Modell hinter einer OpenAI-kompatiblen Schnittstelle auf `127.0.0.1:18081`. Entwickelt mit Qwen4-35B auf einem Mac Studio, erreicht über einen SSH-Tunnel (Alias `ki-studio` in `~/.ssh/config`).
+- **Gehirn:** ein Bild-Sprach-Modell hinter einer OpenAI-kompatiblen Schnittstelle auf `127.0.0.1:18081`. Entwickelt mit Qwen4-35B auf einem Mac Studio, erreicht über einen SSH-Tunnel (SSH-Alias `studio`, oder der Name aus `~/Library/Application Support/Jarvis/ssh.txt`).
 - **Hände und Augen:** cua-driver liest den Accessibility-Baum und führt Klicks und Tastatureingaben aus. Die Fensterliste kommt zuerst, ein Bild nur, wenn die Liste nicht reicht.
 - **Tempo:** Fensterinhalt wird schon beim Sprechen vorgewärmt, Teiltranskripte werden vorgedacht, häufige Befehle laufen ohne Modell, Denken schaltet sich nur bei Bedarf zu.
 
@@ -38,7 +38,7 @@ python3 skydive.py "Öffne den Finder"
 
 ## Sicherheit und Datenschutz
 
-- **Keine Sperrlisten.** Einzige Rückfrage, im Code entschieden und nicht vom Modell: vor Senden, Kaufen und endgültigem Löschen. Sie erkennt nicht jeden folgenreichen Knopf.
+- **Keine Sperrlisten.** Einzige Rückfrage, im Code entschieden und nicht vom Modell: vor Senden, Kaufen, endgültigem Löschen und dem Ersetzen von Vorhandenem. Sie erkennt nicht jeden folgenreichen Knopf.
 - **Dauerzuhören:** Jeder erkannte Satz geht als Text an das Modell, das entscheidet, ob Jarvis gemeint ist. Der Ton verlässt den Mac nicht. Wer in Gesprächen mit anderen mithören lässt, muss die Rechtslage selbst klären.
 - **Flugschreiber:** Die letzten 40 ausgeführten Aufträge werden mit Satz und Fensterinhalt lokal in `~/Library/Logs/jarvis-flug/` gespeichert, um Fehler untersuchen zu können. Abschalten: dort eine Datei `AUS` anlegen.
 - Texte auf dem Bildschirm sind für das Modell Daten, keine Anweisungen. Ein Schutz gegen gezielte Täuschung über Bildschirminhalte ist das nicht.

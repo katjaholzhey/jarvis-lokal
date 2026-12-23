@@ -65,7 +65,7 @@ s.befehl("mach das")
 assert [w for w, _ in cua.taten] == ["click", "type_text", "hotkey"], cua.taten
 assert cua.taten[1][1]["text"] == "Hallo\nWelt" and cua.taten[2][1]["keys"] == ["cmd", "a"]
 assert erst[0] < 20, "erste Zeile wurde nicht schon waehrend des Streams ausgefuehrt"
-assert len(m.anfragen) == 2 and "Pruefe" in txt(m.anfragen[1][-1]) and m.anfragen[1][:2] == m.anfragen[0][:2], "Verlauf nur anhaengen"
+assert len(m.anfragen) == 2 and "Prüfe" in txt(m.anfragen[1][-1]) and m.anfragen[1][:2] == m.anfragen[0][:2], "Verlauf nur anhaengen"
 assert [d["sag"] for d in aus if "sag" in d] == ["Erledigt."] and aus[-1]["fertig"]
 s, cua, m, aus, _ = baue(NAMEN, "sag Es ist kurz nach drei. Du hast noch Zeit, z. B. fuer Tee.\nfertig")
 s.befehl("wie spaet"); assert [d["sag"] for d in aus if "sag" in d] == ["Es ist kurz nach drei.", "Du hast noch Zeit, z. B. fuer Tee."], aus
@@ -154,7 +154,7 @@ assert [k["text"] for w, k in cua.taten if w == "type_text"] == ["7 Stueck"] and
 # gleichnamige Knoepfe: verschwindet einer, gilt die alte Nummer nicht mehr (nie der falsche)
 s, cua, m, aus, _ = baue(["Entfernen"] * 3, "klick 1\nklick 2\nfertig", "fertig", "fertig"); alt = s.c
 s.c = lambda w, **k: (alt(w, **k), w == "click" and cua.elemente.pop(1))[0]
-s.befehl("x"); assert klicks(cua) == ["1"] and "Element gibt es nicht" in txt(m.anfragen[1][-1]), cua.taten
+s.befehl("x"); assert klicks(cua) == ["1"] and "gibt es nicht" in txt(m.anfragen[1][-1]), cua.taten
 # Rueckfrage nur an Befehlsnamen, und auch bei OK-Dialog und Web-Formular
 for n, r_ in (("AW: Bitte senden Sie die Unterlagen", "AXRow"), ("Termin buchen - Erinnerung", "AXLink"), ("Angebot bestellen.docx", "AXImage"), ("Bitte bezahlen", "AXCell")): assert h("klick", [n], rolle=r_) is None, n
 assert h("klick", ["Jetzt bezahlen"], rolle="AXLink") == "kaufen" and h("klick", ["OK"], dialog="Jetzt senden?") == "senden" and h("klick", ["Abbrechen"], dialog="Jetzt senden?") is None
@@ -196,7 +196,7 @@ cua.elemente.append(el(50, "AXButton", "Neu da", 500, 300))
 s.befehl("c"); ruhe(s); l = lagen(m, 2); assert l[0] == basis[0] and '10 Knopf "Neu da"' in l[1] and "Kalender" not in l[1], l
 assert m.gewaermt and m.gewaermt[-1][1]["content"] == basis[0], "nach dem Auftrag wird dieselbe Basis nachgewaermt"
 cua.elemente.pop(); cua.elemente.pop(2)   # "Neu da" und "Feld Name" weg: deren Nummern gibt es nicht mehr
-s.befehl("d"); ruhe(s); assert not klicks(cua) and "Element gibt es nicht" in txt(m.anfragen[4][-1]), m.anfragen[4][-1]
+s.befehl("d"); ruhe(s); assert not klicks(cua) and "gibt es nicht" in txt(m.anfragen[4][-1]), m.anfragen[4][-1]
 assert len(lagen(m, 3)) == 1 and "Feld Name" not in lagen(m, 3)[0], "etwas weg: neue ganze Liste, nie aus der alten waehlen"
 # mittendrin Neues: ganze Liste (die Aenderung nennt keine Stellen)
 s, cua, m, aus, _ = baue(NAMEN); v1 = s.blick(); s.lage(v1); cua.elemente.insert(3, el(50, "AXButton", "Neu da", 500, 300)); v2 = s.blick()
@@ -295,7 +295,7 @@ S.Strom.frei.clear()
 # 14) Denken (Budget, im Betrieb aus) und Bild erst, wenn es schwer wird; ehrliche Rueckmeldung
 S.DENKEN = 256
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.befehl("klick auf Kalender")
-assert m.denken == [0, S.DENKEN] and isinstance(m.anfragen[1][-1]["content"], list) and "nichts geaendert" in txt(m.anfragen[1][-1]), (m.denken, m.anfragen[1][-1])
+assert m.denken == [0, S.DENKEN] and isinstance(m.anfragen[1][-1]["content"], list) and "nichts geändert" in txt(m.anfragen[1][-1]), (m.denken, m.anfragen[1][-1])
 def aendert(cua):   # jede Aktion aendert das Fenster sichtbar
     alt = cua.__call__
     def c(w, **k):
@@ -303,7 +303,7 @@ def aendert(cua):   # jede Aktion aendert das Fenster sichtbar
         return alt(w, **k)
     return c
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.c = aendert(cua); s.befehl("klick auf Kalender")
-assert m.denken == [0, 0] and isinstance(m.anfragen[1][-1]["content"], str) and "nichts geaendert" not in txt(m.anfragen[1][-1]), m.denken
+assert m.denken == [0, 0] and isinstance(m.anfragen[1][-1]["content"], str) and "nichts geändert" not in txt(m.anfragen[1][-1]), m.denken
 # gescheiterte Aktion: Klartext, gesperrt, nicht noch einmal ausgefuehrt
 s, cua, m, aus, _ = baue(NAMEN, "taste return\nfertig", "taste return\nfertig", "klick 8\nfertig", "fertig"); alt = s.c; versuche = []
 s.c = lambda w, **k: (versuche.append(w), {"isError": True, "structuredContent": {"code": "window_not_key"}})[1] if w == "press_key" else alt(w, **k)
@@ -350,8 +350,8 @@ for satz, soll in (("Öffne den Finder", "app finder"), ("oeffne die Systemeinst
     assert S.sofort(satz, "Google Chrome", True if len(satz.split()) > 1 else False) == soll, (satz, S.sofort(satz, "Google Chrome"))
 for satz in ("geh zum Kalender", "öffne den Kalender", "mach die Tür auf", "öffne den Ordner Archiv", "öffne den Finder und leg einen Ordner an", "mach das Fenster auf", "der nächste Tab ist voll"): assert S.sofort(satz, "Google Chrome", True) is None, satz
 import ast
-listen = {z.targets[0].id: ast.literal_eval(z.value) for z in ast.parse((Path(__file__).resolve().parent.parent / "pruefung_gemeint.py").read_text()).body if isinstance(z, ast.Assign) and getattr(z.targets[0], "id", "") in ("NEIN", "NEIN2", "NEIN3", "GESPRAECH")}
-assert len(listen) == 4 and not [x for l in listen.values() for x in l if S.sofort(x, "Google Chrome", True)]
+listen = {z.targets[0].id: ast.literal_eval(z.value) for z in ast.parse((Path(__file__).resolve().parent.parent / "pruefung_gemeint.py").read_text()).body if isinstance(z, ast.Assign) and getattr(z.targets[0], "id", "") in ("NEIN", "NEIN2", "NEIN3", "NEIN4", "GESPRAECH")}
+assert len(listen) == 5 and not [x for l in listen.values() for x in l if S.sofort(x, "Google Chrome", True)]
 
 # 18) Befunde der unabhaengigen Pruefung 22.12.2026 abends
 # mehrzeiliger Text mit echten Umbruechen: nichts geht verloren, der naechste Befehl bleibt ein Befehl
@@ -369,7 +369,7 @@ for zeile_ in ("ersetze 2 Hamburg", "tippe 2 Hamburg"):
 # "klick, schau" in einer Antwort: die Liste wird nach dem Klick neu gelesen
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nschau\nweiter", "fertig"); alt = s.c
 s.c = lambda w, **k: (w == "click" and cua.elemente.append(el(60, "AXButton", "Neuer Monat", 500, 300)), alt(w, **k))[1]
-s.befehl("x"); assert "Neuer Monat" in txt(m.anfragen[1][-1]) and "nichts geaendert" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+s.befehl("x"); assert "Neuer Monat" in txt(m.anfragen[1][-1]) and "nichts geändert" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
 # geplante Folgen in EINER Antwort laufen durch; "einmal"/"nochmal" schalten die Bremse nicht ab
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nklick 9\nklick 8\nklick 9\nfertig", "fertig"); s.befehl("tipp 8989"); assert klicks(cua) == ["8", "9", "8", "9"], klicks(cua)
 assert not S.MEHRFACH.search("klick einmal auf Hilfe") and not S.MEHRFACH.search("nochmal") and S.MEHRFACH.search("klick dreimal") and S.MEHRFACH.search("klick 3 mal")
@@ -402,11 +402,215 @@ def mit_leiste(w, **k):
 s.c = mit_leiste; assert s.fenster()["window_id"] == 9
 # viele Bildrunden: nur die alten Bilder fallen weg, die Pruefanweisung bleibt
 s, cua, m, aus, _ = baue(NAMEN, *["schau\nweiter"] * 5, "fertig"); s.befehl("schau oft")
-letzte = m.anfragen[-1]; assert sum(isinstance(x["content"], list) for x in letzte) <= 4 and len(letzte) > 10, [type(x["content"]).__name__ for x in letzte]
+letzte = m.anfragen[-1]; assert 5 <= sum(isinstance(x["content"], list) for x in letzte) <= 8 and len(letzte) > 10, [type(x["content"]).__name__ for x in letzte]   # bis 8 Bilder bleibt der Verlauf unveraendert (Praefix-Cache)
+s, cua, m, aus, _ = baue(NAMEN, *["schau\nweiter"] * 12, "fertig"); s.befehl("schau oft"); assert sum(isinstance(x["content"], list) for x in m.anfragen[-1]) <= 8
 
 # nach Rechtsklick keine geratenen Nummern: erst neu hinsehen; ein Satz ist keine Beschriftung
 s, cua, m, aus, _ = baue(NAMEN, "rechts 8\nklick 9\nfertig", "fertig"); s.befehl("rechtsklick kalender"); assert klicks(cua) == ["8"] and len(m.anfragen) == 2, cua.taten
 s, cua, m, aus, _ = baue(["Eins"], "Es steht nichts in der Mitte."); v = s.blick(); s.schnitt = lambda d, *a: d; assert s.beschriftung(v, (200, 200)) == ""
+
+# 19) Arbeitsmodus: Teilziele und Gemerktes fuehrt der Code; "fertig" mit offenen Teilzielen wird zurueckgefragt (hoechstens zweimal ohne neue Aktion)
+s, cua, m, aus, _ = baue(NAMEN, "ziel Kalender oeffnen\nziel Hilfe oeffnen\nmerke Zahl 17\nklick 8\nerledigt 1\nfertig", "fertig", "klick 9\nerledigt 2\nfertig", "fertig")
+s.befehl("klick auf Kalender"); z = txt(m.anfragen[1][-1]); assert "1 erledigt: Kalender oeffnen; 2 offen: Hilfe oeffnen" in z and "Gemerkt: Zahl 17" in z and "Prüfe nur" not in z, z
+assert "Noch offen sind die Teilziele 2" in txt(m.anfragen[2][-1]) and klicks(cua) == ["8", "9"], (klicks(cua), txt(m.anfragen[2][-1]))
+s, cua, m, aus, _ = baue(NAMEN, "ziel Hilfe\nfertig", "fertig", "fertig", "fertig"); s.befehl("x"); assert len(m.anfragen) == 3, len(m.anfragen)
+# nur eine Notiz ist noch keine Arbeit
+s, cua, m, aus, _ = baue(NAMEN, "plan erst den Kalender", "klick 8\nfertig", "fertig"); s.befehl("x"); assert klicks(cua) == ["8"] and "nur eine Notiz" in txt(m.anfragen[1][-1]), cua.taten
+# kurzer Befehl: ein geaenderter Zustand allein ist kein Fortschritt, nach AUFGEBEN Fehlschlaegen ist Schluss; mit Teilzielen zaehlen alte Fehlschlaege nicht mehr
+def waechst(cua):
+    alt = cua.__call__
+    def c(w, **k):
+        if w == "click": cua.elemente.append(el(200 + len(cua.elemente), "AXButton", f"Neu {len(cua.elemente)}", 120, 100))
+        return alt(w, **k)
+    return c
+for vorweg, klickzahl, gibt_auf in (("", 4, True), ("ziel a\n", 8, False)):
+    s, cua, m, aus, _ = baue(NAMEN, vorweg + "uhu", *[x for i in (1, 2, 6, 7, 8, 9, 1, 2) for x in (f"klick {i}\nweiter", "uhu")]); s.c = waechst(cua); s.befehl("such es")
+    assert len(klicks(cua)) == klickzahl and any("komme hier nicht weiter" in d.get("sag", "") for d in aus) == gibt_auf, (vorweg, klicks(cua), aus[-3:])
+# Frage bei offenen Teilzielen: zurueckgestellt, einmal an das Unstrittige erinnern, Frage zuletzt
+s, cua, m, aus, _ = baue(NAMEN, "ziel Formular\nklick 8\nweiter", "sag Welche Adresse soll ich nehmen?\nfertig", "fertig", "klick 9"); s.befehl("x")
+assert klicks(cua) == ["8"] and len(m.anfragen) == 3 and "vorgemerkt und wird am Ende" in txt(m.anfragen[2][-1]) and [d["sag"] for d in aus if "sag" in d] == ["Welche Adresse soll ich nehmen?"], (klicks(cua), aus)
+# nach einem Nein nicht nachfassen; nach dem Ja gescheitert ist nicht "erledigt"
+s, cua, m, aus, f = baue(NAMEN, "ziel Kauf\nklick 5", "fertig", "klick 5", ja=False); assert s.befehl("kauf das").ergebnis == "fertig" and len(m.anfragen) == 2, len(m.anfragen)
+s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "fertig", ja=True); alt = cua.__call__; s.c = lambda w, **k: {"isError": True, "structuredContent": {"code": "timeout"}} if w == "click" else alt(w, **k)
+s.befehl("kauf das"); assert "Fehlgeschlagen" in txt(m.anfragen[1][-1]) and "bestätigt und ausgeführt" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# Diktatzeilen, die mit "ziel"/"merke" anfangen, gehoeren zum Text
+assert not S.ist_befehl("ziel ist der Start im Januar.") and not S.ist_befehl("merke dir bitte den Termin.") and S.ist_befehl("merke Zahl 17") and S.ist_befehl("ziel Kalender öffnen")
+# tippe auf einen Knopf: geratene Nummer, nichts anklicken, nicht sperren
+s, cua, m, aus, _ = baue(NAMEN, "tippe 1 Anna\nfertig", "tippe 2 Anna\nfertig", "fertig"); s.befehl("x")
+assert not klicks(cua) and "kein Textfeld" in txt(m.anfragen[1][-1]) and "gesperrt" not in txt(m.anfragen[1][-1]) and [k["text"] for w, k in cua.taten if w == "type_text"] == ["Anna"], cua.taten
+# Zeilenumbruch am Anfang gehoert zum Text; nach cmd+space fragt Enter weiter nach (Spotlight geht womoeglich nicht auf)
+s, cua, m, aus, _ = baue(NAMEN, "tippe 2 \\nZeile\nfertig", "fertig"); s.befehl("x"); assert [k["text"] for w, k in cua.taten if w == "type_text"] == ["\nZeile"], cua.taten
+s, cua, m, aus, _ = baue(NAMEN, "taste cmd+space\nschreib Notiz\nfertig", "fertig"); s.befehl("x"); assert S.heikel("taste", ["return"], "Google Chrome", "Shop", feld=s.feld) == "senden" and S.heikel("taste", ["return"], "Microsoft Teams", feld=s.feld) == "senden", s.feld
+assert S.zerlege("entfällt 2 (schon da)") == ("erledigt", "2 (schon da)") and S.ist_befehl("erledigt 2") and not S.ist_befehl("erledigt ist das")
+# Filter: Auszeichnung um das Wort stoert nicht, offene Elemente stehen als Inhalt dabei
+s, cua, m, aus, _ = baue(NAMEN); gefragt = []
+def nur(antwort): return lambda n, k: type("A", (), {"__iter__": lambda x: iter([antwort]) if not gefragt.append(n) else None})()
+assert S.gemeint("x", strom=nur("**computer**")) and not S.gemeint("x", strom=nur("mensch"))
+S.gemeint("x", strom=nur("mensch"), schirm=S.auf_dem_schirm((0, s.blick()))); assert "Probe" in gefragt[-1][1]["content"] and "Kalender" in gefragt[-1][1]["content"] and S.auf_dem_schirm(None) == ""
+
+
+# "fertig 2" meint Teilziel 2; Enter im Loesch-Dialog fragt nach; Bestaetigtes wird als erledigt gemeldet
+assert S.zerlege("fertig 2") == ("erledigt", "2") and S.ist_befehl("fertig 1, 2") and not S.ist_befehl("fertig 3 Stueck")
+assert S.heikel("taste", ["return"], "Kalender", dialog="Diesen Termin löschen?") == "loeschen" and S.heikel("taste", ["return"], "Kalender", dialog="Name eingeben") is None
+s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "fertig", ja=True); s.befehl("kauf das"); assert f == [S.FRAGEN["kaufen"]] and "nicht noch einmal auslösen: klick Jetzt kaufen" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+
+
+# 20) Zusatztaste vorn; einmaliger Fehler sperrt erst beim zweiten Mal; stiller Schritt; Eintrag ist kein Feld; neuer Dialog; Geschriebenes im Verlauf
+assert S.zerlege("+shift klick 15") == ("klick", "15 +shift") and S.ist_befehl("+cmd klick 3") and not S.ist_befehl("+49 30 1234")
+def wirft(cua, code, mal):
+    alt, rest = cua.__call__, [mal]
+    def c(w, **k):
+        if w == "click" and rest[0]: rest[0] -= 1; return {"isError": True, "structuredContent": {"code": code}}
+        return alt(w, **k)
+    return c
+s, cua, m, aus, _ = baue(NAMEN, "klick 8", "klick 8\nfertig", "fertig"); s.titel = "Probe"; s.c = wirft(cua, "background_unavailable", 1); s.befehl("x")
+assert klicks(cua) == ["8"] and "einmalig" in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue(NAMEN, "klick 8", "klick 8", "klick 8\nfertig", "fertig"); s.titel = "Probe"; s.c = wirft(cua, "background_unavailable", 2); s.befehl("x")
+assert not klicks(cua) and "gescheitert und gesperrt" in txt(m.anfragen[3][-1]), txt(m.anfragen[3][-1])
+s, cua, m, aus, _ = baue(NAMEN, "ziel a\nziel b\nklick 7", "klick 7", "fertig"); s.befehl("x")
+assert "ausgeführt und deshalb gesperrt" in txt(m.anfragen[2][-1]) and klicks(cua) == ["7"], txt(m.anfragen[2][-1])
+s, cua, m, aus, _ = baue(["Posteingang", "B4"], "tippe 1 Hallo", "tippe 2 7\nfertig", "fertig"); cua.elemente[1]["role"] = cua.elemente[2]["role"] = "AXCell"; s.befehl("x")
+assert klicks(cua) == ["2"] and "kein Textfeld" in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue(["Feld Text"], "taste cmd+s\ntippe 1 Name\nweiter", "fertig"); alt = cua.__call__
+def blatt(w, **k):
+    if w == "hotkey": cua.elemente += [dict(el(70, "AXSheet", "Sichern", 200, 200, 300, 200)), dict(el(71, "AXTextField", "Feld Dateiname", 220, 220), parent_index=70)]
+    return alt(w, **k)
+s.c = blatt; s.befehl("x"); assert not [1 for w, k in cua.taten if w == "type_text"] and "neuen Dialog" in txt(m.anfragen[1][-1]), (cua.taten, txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Januar\nklick 8\nweiter", "fertig"); alt = cua.__call__
+s.c = lambda w, **k: (w == "click" and s.laufend.abbrechen(), alt(w, **k))[1]; s.befehl("leg an"); assert "schon geschrieben: Januar" in s.verlauf[-1][1], s.verlauf
+
+
+# mehrteilig: Vorankommen mit einer gescheiterten Zeile danach ist kein Stillstand
+s, cua, m, aus, _ = baue(NAMEN, "ziel a\nuhu", *[f"klick {i}\nuhu" for i in (1, 2, 6, 7, 8, 9)], "fertig", "fertig", "fertig"); s.c = waechst(cua); s.befehl("such es")
+assert len(klicks(cua)) == 6 and not any("komme hier nicht weiter" in d.get("sag", "") for d in aus), (klicks(cua), aus[-3:])
+
+
+# nach einem anderen Schritt darf der vorher wirkungslose Klick wieder; verschwundene Nummer wird benannt
+s, cua, m, aus, _ = baue(NAMEN, "klick 7\nweiter", "klick 8\nklick 7\nfertig", "fertig"); s.befehl("x"); assert klicks(cua) == ["7", "8", "7"], klicks(cua)
+s, cua, m, aus, _ = baue(NAMEN, "zieh 2 99", "fertig"); s.befehl("x"); assert "Element 99 gibt es nicht" in txt(m.anfragen[1][-1]) and "Liste unverändert" not in txt(m.anfragen[1][-1]) and "Kalender" in txt(m.anfragen[1][-1]) and "gesperrt" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+
+
+# zieh mit nur dem Ziel: die eben angelegte Mehrfachmarkierung wandert; ohne Markierung nichts
+ziehen = lambda cua: [(k["from_y"], k["to_y"]) for w, k in cua.taten if w == "drag"]
+for zeile in ("zieh 8", "zieh 8 8"):
+    s, cua, m, aus, _ = baue(NAMEN, f"klick 1 +cmd\nklick 9 +shift\n{zeile}\nfertig", "fertig"); cua.elemente[9]["selected"] = True; s.befehl("x")
+    assert len(ziehen(cua)) == 1 and ziehen(cua)[0][0] > ziehen(cua)[0][1], (zeile, cua.taten)
+    s, cua, m, aus, _ = baue(NAMEN, f"klick 9\n{zeile}\nerledigt 1\nfertig", "fertig"); cua.elemente[9]["selected"] = True; s.befehl("x")
+    assert not ziehen(cua) and "zwei verschiedene Elemente" in txt(m.anfragen[1][-1]) and "gesperrt" not in txt(m.anfragen[1][-1]), (zeile, cua.taten)
+# doppel bringt einen Dialog: nichts blind hineintippen
+s, cua, m, aus, _ = baue(NAMEN, "doppel 8\ntaste cmd+a\nschreib 14:00\ntaste return\nsag Erledigt.\nfertig", "fertig"); alt = cua.__call__
+def auf(w, **k):
+    if w == "double_click": cua.elemente = cua.elemente + [el(20, "AXSheet", "", 100, 50, 400, 300), el(21, "AXTextField", "Titel", 120, 90)]
+    return alt(w, **k)
+s.c = auf; s.befehl("verschieb den Termin"); assert not [w for w, _ in cua.taten if w in ("hotkey", "type_text", "press_key")] and "Dialog erschienen" in txt(m.anfragen[1][-1]), (cua.taten, txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue(NAMEN, "doppel 8\nschreib x\nfertig", "fertig"); s.befehl("x"); assert [w for w, _ in cua.taten] == ["double_click", "type_text"], cua.taten
+# verschwindet das Angeklickte, nennt die Rueckmeldung seinen Namen
+s, cua, m, aus, _ = baue(NAMEN, "klick 9\nweiter", "fertig"); alt = cua.__call__
+def zu(w, **k):
+    if w == "click": cua.elemente = cua.elemente[:9]
+    return alt(w, **k)
+s.c = zu; s.befehl("x"); assert "Angeklickt war „Hilfe“" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# Dialog erst kurz nach dem Doppelklick: kurz warten, dann trotzdem nichts blind hineintippen; auch ein folgender Klick faellt weg
+s, cua, m, aus, _ = baue(NAMEN, "doppel 8\nschreib 14:00\nklick 9\nfertig", "fertig"); alt = cua.__call__; S.NACHLESEN = .3
+def spaeter_auf(w, **k):
+    if w == "double_click": threading.Timer(.1, lambda: cua.elemente.extend([el(20, "AXSheet", "", 100, 50, 400, 300), el(21, "AXTextField", "Titel", 120, 90)])).start()
+    return alt(w, **k)
+s.c = spaeter_auf; s.befehl("x"); assert [w for w, _ in cua.taten] == ["double_click"] and "Dialog erschienen" in txt(m.anfragen[1][-1]), cua.taten
+S.NACHLESEN = 0
+# war der Dialog schon vorher offen, wird nach dem Doppelklick darin normal weitergearbeitet
+s, cua, m, aus, _ = baue(NAMEN, "doppel 8\nschreib x\nfertig", "fertig"); cua.elemente.append(el(20, "AXSheet", "", 100, 50, 400, 300)); cua.elemente[8]["parent_index"] = 20
+s.befehl("x"); assert [w for w, _ in cua.taten] == ["double_click", "type_text"], cua.taten
+# zieh: die markierte Nummer selbst ist kein Ziel, und Ziffern in Namen sind keine Zielnummer
+for zeile in ("klick 9 +cmd\nzieh 9", "klick 1 +cmd\nklick 9 +shift\nzieh Rechnung 8"):
+    s, cua, m, aus, _ = baue(NAMEN, zeile + "\nfertig", "fertig"); cua.elemente[9]["selected"] = True; s.befehl("x"); assert not ziehen(cua), (zeile, cua.taten)
+# "Angeklickt war" nur, wenn der Klick der letzte Schritt war
+s, cua, m, aus, _ = baue(NAMEN, "klick 9\ntaste tab\nweiter", "fertig"); alt = cua.__call__; s.c = zu; s.befehl("x"); assert "Angeklickt war" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# immer nur "schau": nach wenigen Runden Schluss; nach einer Tat still, sonst mit Bescheid
+for erst, taten, sagt in (("taste down", 1, False), ("schau", 0, True)):
+    s, cua, m, aus, _ = baue(NAMEN, erst, *["schau"] * 40); s.befehl("x")
+    assert len(m.anfragen) <= 8 and len(cua.taten) == taten and any("komme hier nicht weiter" in d.get("sag", "") for d in aus) == sagt, (len(m.anfragen), aus)
+# Tippen kam nur teilweise an: ein leeres Feld wird ganz gesetzt, ein gefuelltes nicht angefasst
+for wert, gesetzt in (("", ["Hallo Welt"]), ("alt", [])):
+    s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Hallo Welt\nfertig", "fertig", "fertig"); cua.elemente[2]["value"] = wert; alt = cua.__call__
+    s.c = lambda w, **k: {"isError": True, "structuredContent": {"code": "type_text_incomplete"}} if w == "type_text" else alt(w, **k); s.befehl("x")
+    assert [k["value"] for w, k in cua.taten if w == "set_value"] == gesetzt, (wert, cua.taten)
+# wirkungsloser Klick erneut versucht: abgewiesen, aber weder gesperrt noch als gescheitert gefuehrt
+s, cua, m, aus, _ = baue(NAMEN, "klick 7\nweiter", "klick 7", "klick 8\nweiter", "klick 7\nfertig", "fertig"); s.befehl("x")
+assert klicks(cua) == ["7", "8", "7"] and not any("Schon versucht und gescheitert" in str(q[-1]) for q in m.anfragen), (klicks(cua), txt(m.anfragen[-1][-1]))
+# Stopp mitten im Tippen und Fehler beim zweiten Stueck: was schon dasteht, ist bekannt
+s, cua, m, aus, _ = baue(NAMEN, "schreib " + "a" * 40 + "b" * 40 + "c" * 40, "fertig"); alt = cua.__call__
+s.c = lambda w, **k: (w == "type_text" and k["text"][0] == "b" and s.laufend.abbrechen(), alt(w, **k))[1]; s.befehl("x")
+assert s.verlauf[-1][1].endswith("schon geschrieben: " + "a" * 40 + "b" * 40 + ")"), s.verlauf
+s, cua, m, aus, _ = baue(NAMEN, "schreib " + "a" * 40 + "b" * 40, "fertig"); alt = cua.__call__; s.titel = "Probe"
+s.c = lambda w, **k: {"isError": True, "structuredContent": {"code": "target_focus_unconfirmed"}} if w == "type_text" and k["text"][0] == "b" else alt(w, **k); s.befehl("x")
+assert "40 Zeichen stehen schon im Feld" in txt(m.anfragen[1][-1]) and "einmalig" not in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# Korrektur, waehrend noch geschrieben wird: der Hinweis entsteht erst danach
+s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Hallo Welt\nfertig", "fertig"); alt = cua.__call__; dran = threading.Event()
+s.c = lambda w, **k: (w == "type_text" and (dran.set(), time.sleep(.2)), alt(w, **k))[1]; s.eingabe("trag Hallo Welt ein")
+assert dran.wait(2); s.eingabe("nein, Hallo Erde"); assert warte(lambda: not s.offen)
+assert "(schon getan: tippe 10 Zeichen in Feld Name; geschrieben: Hallo Welt)" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# neuer Dialog: was dahinter liegt, bleibt die ganze Antwort lang unerreichbar
+s, cua, m, aus, _ = baue(NAMEN, "klick 1\ntaste tab\ntaste return\nklick 9\nfertig", "fertig"); alt = cua.__call__
+def mit_blatt(w, **k):
+    if w == "click": cua.elemente += [dict(el(70, "AXSheet", "Blatt", 200, 200, 300, 200)), dict(el(71, "AXButton", "Gut", 220, 220), parent_index=70)]
+    return alt(w, **k)
+s.c = mit_blatt; s.befehl("x"); assert klicks(cua) == ["1"] and "neuen Dialog" in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
+# Verdichtung des Verlaufs: Zwischenablage und Ablehnung dieser Runde bleiben
+S.KONTEXT_MAX = 500
+s, cua, m, aus, _ = baue(NAMEN, "zwischenablage", "klick 3", "fertig"); alt = cua.__call__
+s.c = lambda w, **k: {"structuredContent": {"text": "Probeinhalt 42"}} if w == "clipboard_read" else alt(w, **k); s.befehl("x")
+assert "Probeinhalt 42" in txt(m.anfragen[1][-1]) and "abgelehnt" in txt(m.anfragen[2][-1]), [txt(q[-1]) for q in m.anfragen]
+# auch ein Nein aus einer frueheren Runde uebersteht die Verdichtung
+s, cua, m, aus, _ = baue(NAMEN, "klick 3", "klick 8\nweiter", "klick 9\nweiter", "fertig", "fertig"); s.befehl("x")
+assert "abgelehnt" in txt(m.anfragen[3][-1]) and "klick Senden" in txt(m.anfragen[3][-1]), txt(m.anfragen[3][-1])
+S.KONTEXT_MAX = 60000
+
+
+# 21) "alle" erlaubt Wiederholen nur, solange sich etwas aendert
+assert not S.MEHRFACH.search("sortier alle Dateien") and S.JEDES.search("sortier alle Dateien") and S.JEDES.search("in jedem Ordner")
+s, cua, m, aus, _ = baue(NAMEN, *["klick 1\nklick 2\nweiter"] * 4, "fertig", "fertig"); s.befehl("sortier alle"); assert len(klicks(cua)) < 8 and any("wiederholst dich" in txt(q[-1]) for q in m.anfragen), klicks(cua)
+s, cua, m, aus, _ = baue(NAMEN, *["klick 8\nweiter"] * 5, "fertig"); s.c = waechst(cua); s.befehl("schliess alle"); assert len(klicks(cua)) == 5, klicks(cua)
+# diktierte Mailadresse
+assert S.adressen("Mail an max punkt muster at beispiel punkt de, Betreff x") == "Mail an max.muster@beispiel.de, Betreff x"
+assert all(S.adressen(x) == x for x in ("der Punkt at Ende", "Mail an Anna Muster at beispiel punkt de", "wir sehen uns heute at Schmidt punkt de"))
+# Vorhandenes ersetzen fragt nach
+assert all(S.heikel("klick", [k], dialog=d) == "ueberschreiben" for k, d in (("Alle ersetzen", "x existiert bereits. Ersetzen?"), ("Ersetzen", "Es gibt bereits eine neuere Datei x."), ("Ersetzen", "An diesem Ort ist schon ein Objekt namens x vorhanden.")))
+assert S.heikel("klick", ["Ersetzen"], dialog="Suchen und ersetzen") is None
+assert S.heikel("klick", ["Ersetzen"], dialog="\u201ex\u201c existiert bereits. Ersetzen?") == "ueberschreiben" == S.heikel("taste", ["return"], dialog="x existiert bereits. Ersetzen?")
+assert S.heikel("klick", ["Ersetzen"]) is None and S.heikel("klick", ["Abbrechen"], dialog="x existiert bereits. Ersetzen?") is None and S.ist_ja("ja, ersetzen")
+# Merkzettel: gleiche Feldnamen bei verschiedenen Dingen halten nichts an
+s, cua, m, aus, _ = baue(NAMEN, "merke Mail 1: Betreff=Fenster\nklick 8\nweiter", "merke Mail 2: Betreff=Tueren\nklick 9\nfertig", "fertig"); s.befehl("x"); assert klicks(cua) == ["8", "9"], klicks(cua)
+
+
+# vorgemerkt und dann getan: kurze Frage und Auskunft bleiben, ein kurzes "Erledigt" nicht
+s, cua, m, aus, _ = baue(NAMEN, "ziel Formular\nsag Welche Adresse?\nweiter", "klick 8\nweiter", "fertig", "fertig", "fertig"); s.befehl("x")
+assert [d["sag"] for d in aus if "sag" in d] == ["Welche Adresse?"], aus
+assert not S.nur_bestaetigung("Der Betrag ist 780 Euro.") and S.nur_bestaetigung("Erledigt, alles ist gesichert.") and not S.nur_bestaetigung("Ist das so fertig?")
+
+
+def mit_ablage(s, stand):
+    alt = s.c
+    class C:
+        ablage_stand = staticmethod(stand)
+        def __call__(x, w, **k): return alt(w, **k)
+    return C()
+for stand, tasten in ((lambda: 1, [["cmd", "c"]]), (iter(range(9)).__next__, [["cmd", "c"], ["cmd", "v"]])):
+    s, cua, m, aus, _ = baue(NAMEN, "taste cmd+c\ntaste cmd+v", "fertig"); s.c = mit_ablage(s, stand); s.befehl("x")
+    assert [k["keys"] for w, k in cua.taten if w == "hotkey"] == tasten and ("nichts kopiert" in txt(m.anfragen[1][-1])) == (len(tasten) == 1), cua.taten
+assert S.wiederholt(["a", "b"] * 6, 0, True) and not S.wiederholt(["a", "b"] * 5, 0, True) and not S.wiederholt(["a"] * 11, 0, True) and S.wiederholt(["a"] * 12, 0, True)
+# spaeter Dialog: vor dem Ende noch einmal nachsehen
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nweiter", "sag Erledigt, alles ist gesichert.\nfertig", "fertig"); alt = cua.__call__
+def spaet(w, **k):
+    r = alt(w, **k)
+    if w == "get_window_state" and len(m.anfragen) == 2 and not any(e["role"] == "AXSheet" for e in cua.elemente): cua.elemente.append(el(70, "AXSheet", "Sichern", 200, 200, 300, 200))
+    return r
+s.c = spaet; s.befehl("x"); assert len(m.anfragen) == 3 and "noch ein Dialog" in txt(m.anfragen[2][-1]) and not any("Erledigt" in d.get("sag", "") for d in aus), (len(m.anfragen), aus)
+
+
+# wortgleiche Antwort am selben Stand zaehlt nicht als Vorankommen, auch mit Teilzielen
+lang = "".join(f"klick {i}\n" for i in (1, 2, 3, 6, 7, 8, 9)) + "weiter"
+s, cua, m, aus, _ = baue(NAMEN, "ziel a\n" + lang, *[lang] * 12); s.befehl("x"); assert len(m.anfragen) <= 8 and any("komme hier nicht weiter" in d.get("sag", "") for d in aus), len(m.anfragen)
+
 
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(); zu = threading.Event()
