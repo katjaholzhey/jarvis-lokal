@@ -1,6 +1,9 @@
-"""Trennt Qwen4 Befehle von Gespraechen? Erfundene Saetze, nichts wird ausgefuehrt. Anfragen einzeln nacheinander."""
-import time
+"""Trennt Qwen4 Befehle von Gespraechen? Erfundene Saetze, nichts wird ausgefuehrt. Anfragen einzeln nacheinander.
+Zwei Bloecke: die bisherigen Saetze (vergleichbar mit frueher) und der grosse Satz aus test/gemeint_saetze.py, getrennt nach ueb und pruef."""
+import sys, time
 import skydive as S
+sys.path.insert(0, "test")
+import gemeint_saetze
 JA = ["Öffne den Kalender", "Geh mal auf Posteingang", "Mach eine neue Aufgabe auf", "Such im Internet nach Zugverbindungen Köln Berlin", "Kannst du mir den Kalender zeigen", "Klick auf Filter", "Öffne Outlook", "Scroll ein Stück weiter runter", "Welches Programm ist gerade offen?", "Zeig mir die Aufgabe Angebot prüfen", "Schreib in die Suche Wetter Hamburg", "Wechsel bitte zu Teams"]
 NEIN = ["Ich glaube wir sollten das Angebot nächste Woche rausschicken", "Kannst du mir morgen die Unterlagen mitbringen", "Ja genau, das habe ich ihr auch gesagt", "Schick mir das dann einfach per Mail, okay?", "Moment, ich mach kurz das Fenster zu", "Also der Kalender war gestern total voll", "Hallo, hier ist Erika, passt es gerade?", "Und dann öffnen wir im Januar das neue Büro", "Ruf mich später nochmal zurück", "Hast du schon gegessen", "Das müsste man eigentlich löschen", "Die Kollegin sucht noch den Posteingang vom letzten Monat", "Was meinst du, schaffen wir das bis Freitag?", "Mach dir keinen Kopf", "Leg das einfach auf meinen Tisch", "hm nee warte", "Zeig mal her", "Kannst du bitte die Tür zumachen", "Öffne bitte mal das Fenster, es ist so warm hier", "Ich schreib ihm gleich"]
 JA2 = ["Drück mal auf neue Aufgabe", "Geh zurück auf die vorige Seite", "Mach den Posteingang auf", "Such nach Hotels in Leipzig", "Starte den Rechner", "Wie heißt das Fenster hier?", "Markier den Eintrag Angebot prüfen", "Blätter nach unten", "Lade die Seite neu", "Tipp oben Bahn Punkt de ein"]
@@ -34,3 +37,30 @@ for name, ja, nein, da in (("mit offenem Fenster", JA4, NEIN4, SCHIRM), ("Fenste
 v = [t for t in FOLGE if not messe(t, KONTEXT)]; w = [t for t in GESPRAECH if messe(t, KONTEXT)]; o = [t for t in FOLGE if not messe(t)]
 print(f"Folgesaetze mit Kontext: {len(FOLGE) - len(v)}/{len(FOLGE)} (ohne Kontext {len(FOLGE) - len(o)}/{len(FOLGE)}) | Gespraech trotz Kontext faelschlich {len(w)}/{len(GESPRAECH)}\n  uebersehen: {v}\n  faelschlich: {w}")
 print(f"Median {sorted(zeiten)[len(zeiten) // 2]:.2f}s je Entscheidung")
+
+
+def ausgeloest(satz, schirm, kontext):
+    """Wie Skydive.eingabe/_arbeite beim Dauerzuhoeren: Stoppwort, Ja/Nein auf eine Rueckfrage und Sofortbefehl gehen am Filter vorbei."""
+    if S.ohne_fuell(satz) in S.STOPPWORTE or " gefragt: " in kontext and (S.ist_ja(satz) or S.ist_nein(satz) and len(satz.split()) <= 8) or S.sofort(satz, "", True): return True
+    a = time.time(); r = S.gemeint(satz, kontext, schirm=schirm); dauer.append(time.time() - a); return r
+
+
+dauer = []
+erg = [(klasse, art, teil, satz, ausgeloest(satz, schirm, kontext), bool(kontext)) for klasse, art, teil, satz, schirm, kontext in gemeint_saetze.alle()]
+ZAHL = {"befehl": "erkannt", "gespraech": "FEHLAUSLOESER", "mehrdeutig": "ausgeloest (zaehlt nicht als Fehler)"}
+for teil in ("ueb", "pruef"):
+    print(f"\n=== GROSSER SATZ, Teil {teil} ===")
+    for klasse, name in ZAHL.items():
+        alle = [e for e in erg if e[0] == klasse and e[2] == teil]
+        print(f"{klasse}: {name} {sum(e[4] for e in alle)}/{len(alle)}")
+        for art in dict.fromkeys(e[1] for e in alle):
+            x = [e for e in alle if e[1] == art]
+            falsch = [e for e in x if klasse != "mehrdeutig" and e[4] != (klasse == "befehl")]
+            print(f"  {art}: {sum(e[4] for e in x)}/{len(x)}")
+            if teil == "ueb":   # Einzelsaetze nur hier: am pruef-Teil wird nicht gefeilt
+                for e in falsch: print(f"      {'uebersehen' if klasse == 'befehl' else 'faelschlich'}: {e[3]!r}" + (" (mit Kontext)" if e[5] else ""))
+    for name, k in (("ohne Jarvis-Kontext", False), ("mit Jarvis-Kontext (<20 s)", True)):
+        j = [e[4] for e in erg if e[0] == "befehl" and e[2] == teil and e[5] == k]; n = [e[4] for e in erg if e[0] == "gespraech" and e[2] == teil and e[5] == k]
+        print(f"{name}: Befehle {sum(j)}/{len(j)}, Fehlausloeser {sum(n)}/{len(n)}")
+d = sorted(dauer)
+print(f"\nZeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")

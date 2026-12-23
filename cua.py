@@ -43,6 +43,17 @@ class Cua:
         ruf = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", o))
         return ruf(ruf(o.objc_getClass(b"NSPasteboard"), o.sel_registerName(b"generalPasteboard")), o.sel_registerName(b"changeCount"))
 
+    def _ablage(s, js, ein=""):
+        return subprocess.run(["osascript", "-l", "JavaScript", "-e", 'ObjC.import("AppKit");var p=$.NSPasteboard.generalPasteboard;' + js], input=ein, capture_output=True, text=True, timeout=10, check=True).stdout
+
+    def ablage_sichern(s):
+        """Ganze Zwischenablage (alle Eintraege und Formate), nur im Speicher; nie ausgeben oder speichern."""
+        return s._ablage('var o=[],l=p.pasteboardItems.js||[];for(var i of l){var d={};for(var t of ObjC.deepUnwrap(i.types)){var x=i.dataForType(t);if(!x.isNil())d[t]=x.base64EncodedStringWithOptions(0).js}o.push(d)}JSON.stringify(o)')
+
+    def ablage_herstellen(s, inhalt):
+        s._ablage('var s=$.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile,4).js;p.clearContents;var a=$.NSMutableArray.alloc.init;'
+                  'for(var d of JSON.parse(s)){var n=$.NSPasteboardItem.alloc.init;for(var k in d)n.setDataForType($.NSData.alloc.initWithBase64EncodedStringOptions(d[k],0),k);a.addObject(n)}if(a.count)p.writeObjects(a);""', inhalt)
+
     def __call__(s, werkzeug, zeit=20, **a):
         with s.sperre:
             for versuch in (1, 2):

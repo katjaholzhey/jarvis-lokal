@@ -8,6 +8,12 @@ APPS = {"mail": ("Microsoft Outlook", ("outlook", "microsoft outlook", "mail", "
         "kal": ("Kalender", ("kalender", "calendar")), "teams": ("Microsoft Teams", ("teams", "microsoft teams")), "excel": ("Microsoft Excel", ("excel", "microsoft excel", "numbers", "tabelle")),
         "sys": ("Systemeinstellungen", ("systemeinstellungen", "system settings", "einstellungen", "system preferences")), "bild": ("Zeichenbrett", ("zeichenbrett",))}
 PID = {k: 500 + i for i, k in enumerate(APPS)}
+ZUSATZ = set()   # nur neue Szenarien (extra=...) sehen diese Apps: die alten bleiben, wie sie waren
+WEB = {}         # weitere Webseiten: kennung -> (Titel, Funktion(w) -> Liste)
+
+
+def neue_app(kennung, name, aliase, sicht):
+    APPS[kennung] = (name, aliase); PID[kennung] = 500 + len(PID); SICHTEN[kennung] = sicht; ZUSATZ.add(kennung)
 
 
 def N(rolle, name="", wert=None, **k): return dict(rolle=rolle, name=name, wert=wert, **k)
@@ -64,7 +70,8 @@ def app_mail(w):
     def neu(**k):
         e = z["entwurf"]
         if e and (e["an"] or e["betreff"] or e["text"]): z["ev"].append(("entwurf", dict(e)))
-        z["entwurf"] = dict(an="", betreff="", text="", anhang="", **k); z["fokus"] = None
+        z["entwurf"] = dict(an="", betreff="", text="", anhang="", **k)
+        z["fokus"] = ("mail", "text" if "antwort_auf" in k else "an", False)   # wie Outlook: Antwort im Text, neue Mail im Empfaengerfeld
     def antwort(alle=False):
         m = w.mail(z["offen"])
         if m: neu(antwort_auf=m["id"]); z["entwurf"].update(an=m["von"] + (", Team" if alle else ""), betreff="AW: " + m["betreff"])
@@ -232,9 +239,9 @@ def app_chrome(w):
     def tab(): return z["tabs"][z["tab"]]
     def geh(url):
         u = url.strip().lower().replace("https://", "").rstrip("/")
-        seite = next((s for s in ("formular", "shop", "kasse", "wiki", "start") if u.startswith(s)), "suche")
+        seite = next((s for s in ("formular", "shop", "kasse", "wiki", "start", *WEB) if u.startswith(s)), "suche")
         if tab().get("seite") not in ("leer",): tab()["zurueck"] = (tab()["seite"], tab()["url"])
-        tab().update(seite=seite, url=url.strip() if seite == "suche" else u); z.update(adresse=tab()["url"], finden=False)
+        tab().update(seite=seite, url=url.strip() if seite == "suche" else u); z.update(adresse=tab()["url"], finden=False); w.lade(w.ladezeit)
     def waehle(i):
         if 0 <= i < len(z["tabs"]): z.update(tab=i, adresse=z["tabs"][i]["url"], finden=False)
     def neu(): z["tabs"].append(dict(seite="leer", url="")); waehle(len(z["tabs"]) - 1); w.fokus("adresse", alles=True)
@@ -275,6 +282,7 @@ def app_chrome(w):
                T("Die ideale Brühtemperatur liegt bei 94 Grad."), link("Geschichte", "wiki.beispiel.test/geschichte"), link("Pflege", "wiki.beispiel.test/pflege"), link("Zum Shop", "shop.beispiel.test")]
     elif s == "suche": web = [N("AXHeading", "Suchergebnisse für " + tab()["url"]), link("Wiki Kaffeemaschine", "wiki.beispiel.test"), link("Beispiel-Shop", "shop.beispiel.test")]
     elif s == "danke": web = [N("AXHeading", "Danke, deine Nachricht ist angekommen")]
+    elif s in WEB: web = WEB[s][1](w)
     tasten = {"cmd+t": neu, "cmd+w": zu, "cmd+shift+t": auf, "ctrl+tab": lambda: waehle((z["tab"] + 1) % len(z["tabs"])), "ctrl+shift+tab": lambda: waehle((z["tab"] - 1) % len(z["tabs"])),
               "cmd+l": lambda: w.fokus("adresse", alles=True), "cmd+f": finde, "cmd+r": lambda: z["ev"].append(("neu_geladen", tab()["url"])), "cmd+[": zurueck, "escape": lambda: z.update(finden=False),
               **{f"cmd+{i}": (lambda i=i: waehle(i - 1)) for i in range(1, 9)}}
@@ -362,6 +370,11 @@ def zellwert(z, a):
 def app_excel(w):
     z = w.z
     def waehle(a): z["zelle"] = a; w.fokus("z" + a, alles=True)
+    def klicke(a): z["zelle"] = a; w.tabspalte = None
+    def tab():
+        w.tabspalte = w.tabspalte or z["zelle"][0]; gehe(1, 0)
+    def enter():   # wie Excel: nach Tab fuehrt Enter in die Ausgangsspalte der naechsten Zeile
+        s, w.tabspalte = w.tabspalte, None; gehe("ABCD".index(s) - "ABCD".index(z["zelle"][0]) if s else 0, 1)
     def gehe(ds, dz):
         a = z["zelle"]; s = max(0, min(3, "ABCD".index(a[0]) + ds)); n = max(1, min(8, int(a[1:]) + dz)); waehle(f"{'ABCD'[s]}{n}")
     def autosumme():
@@ -372,8 +385,8 @@ def app_excel(w):
     for n in range(1, 9):
         for s in "ABCD":
             a = f"{s}{n}"; zelle = Zelle(z, a)
-            fest.append(N("AXTextField", a, feld=(zelle, "v"), fid="z" + a, enter=lambda: gehe(0, 1), beim_klick=lambda a=a: z.update(zelle=a), ganz=True, selected=z["zelle"] == a))
-    tasten = {"return": lambda: gehe(0, 1), "tab": lambda: gehe(1, 0), "up": lambda: gehe(0, -1), "down": lambda: gehe(0, 1), "left": lambda: gehe(-1, 0), "right": lambda: gehe(1, 0),
+            fest.append(N("AXTextField", a, feld=(zelle, "v"), fid="z" + a, enter=enter, beim_klick=lambda a=a: klicke(a), ganz=True, selected=z["zelle"] == a))
+    tasten = {"return": enter, "tab": tab, "up": lambda: gehe(0, -1), "down": lambda: gehe(0, 1), "left": lambda: gehe(-1, 0), "right": lambda: gehe(1, 0),
               "delete": leere, "cmd+s": lambda: z["ev"].append(("tabelle_gesichert", dict(z["zellen"]))), "cmd+shift+t": autosumme}
     return "Bestellliste.xlsx", fest, [], tasten, {"sichern": tasten["cmd+s"], "speichern": tasten["cmd+s"], "autosumme": autosumme}
 
@@ -408,7 +421,7 @@ SICHTEN = dict(mail=app_mail, finder=app_finder, chrome=app_chrome, edit=app_edi
 
 
 # ---------- Bild ohne Abhaengigkeit (nur das Zeichenbrett hat eines) ----------
-def bildschirmfoto(el, kante):
+def bildschirmfoto(el, kante, knoten=()):
     """Fensterbild aus dem Baum (Kaesten mit Beschriftung), nur wenn Pillow schon da ist; sonst kein Bild (wie ohne Aufnahme-Recht)."""
     try: from PIL import Image, ImageDraw, ImageFont
     except ImportError: return None, 1.0
@@ -422,10 +435,27 @@ def bildschirmfoto(el, kante):
         if e["role"] in ("AXTextField", "AXTextArea", "AXSearchField"): text += ": " + e.get("value", "")
         if e["role"] in ("AXCheckBox", "AXRadioButton"): text = ("[x] " if e.get("value") == "1" else "[ ] ") + text
         z.text((x + 4, y + 2), text or e.get("value", ""), fill="black", font=schrift)
+    for e, n in zip(el, knoten):
+        if n.get("symbol"): male(z, n["symbol"], e["frame"]["x"] - FENSTER["x"], e["frame"]["y"] - FENSTER["y"], e["frame"]["w"])
     mass = max(1.0, FENSTER["width"] / (kante or FENSTER["width"]))
     if mass > 1: bild = bild.resize((int(FENSTER["width"] / mass), int(FENSTER["height"] / mass)))
     puffer = io.BytesIO(); bild.save(puffer, "JPEG", quality=80)
     return (puffer.getvalue(), bild.size), mass
+
+
+def male(z, symbol, x, y, g):
+    """Sinnbild in ein Quadrat der Kante g: nur im Bild erkennbar, im Baum steht kein Name."""
+    p = lambda *q: [x + v * g / 44 if i % 2 == 0 else y + v * g / 44 for i, v in enumerate(q)]
+    s = dict(fill="black", width=3)
+    if symbol == "drehen": z.arc(p(10, 10, 34, 34), 30, 320, **s); z.polygon(p(30, 8, 40, 16, 28, 20), fill="black")
+    elif symbol in ("plus", "minus"):
+        z.ellipse(p(8, 8, 30, 30), outline="black", width=3); z.line(p(27, 27, 38, 38), **s); z.line(p(13, 19, 25, 19), **s)
+        if symbol == "plus": z.line(p(19, 13, 19, 25), **s)
+    elif symbol == "diskette": z.rectangle(p(8, 8, 36, 36), outline="black", width=3); z.rectangle(p(15, 8, 29, 18), fill="black"); z.rectangle(p(13, 24, 31, 36), outline="black", width=2)
+    elif symbol == "papierkorb": z.line(p(8, 12, 36, 12), **s); z.line(p(17, 8, 27, 8), **s); z.polygon(p(12, 14, 32, 14, 29, 38, 15, 38), outline="black", width=3)
+    elif symbol == "stern": z.polygon(p(22, 5, 27, 17, 40, 18, 30, 26, 33, 39, 22, 32, 11, 39, 14, 26, 4, 18, 17, 17), outline="black", width=2)
+    elif symbol == "drucker": z.rectangle(p(8, 17, 36, 31), fill="black"); z.rectangle(p(13, 7, 31, 17), outline="black", width=2); z.rectangle(p(13, 28, 31, 39), fill="white", outline="black", width=2)
+    elif symbol == "teilen": z.rectangle(p(10, 18, 34, 38), outline="black", width=3); z.line(p(22, 26, 22, 6), **s); z.polygon(p(15, 13, 22, 4, 29, 13), fill="black")
 
 
 def png(b, h, zeilen):
@@ -452,7 +482,8 @@ def taste_kanon(t):
 
 class Welt:
     """w(werkzeug, **argumente) wie Cua. opts: lesen/aktion (s), ablehnen {werkzeug: anzahl, -1 = immer}, verzoegert (s), fuelle (Zeilen)."""
-    def __init__(s, app="finder", start=None, lesen=.08, aktion=.2, ablehnen=None, verzoegert=0, fuelle=0, stoer=None, **_):
+    def __init__(s, app="finder", start=None, lesen=.08, aktion=.2, ablehnen=None, verzoegert=0, fuelle=0, stoer=None, extra=(), virtuell=0, ladezeit=0, vordraengen=None, **_):
+        s.extra, s.virtuell, s.ladezeit, s.laedt_bis, s.vordraengen, s.t_erste, s.undo = set(extra), virtuell, ladezeit, 0.0, vordraengen, None, []
         s.stoer = stoer   # (nach wie vielen Aktionen, Text, Knopfnamen): fremder Dialog mitten im Ablauf
         s.z = start_zustand(); s.z["app"] = app; s.z["fokus"] = None
         for i in range(fuelle):
@@ -461,9 +492,13 @@ class Welt:
         if start: start(s.z)
         s.lesen, s.aktion, s.ablehnen, s.verzoegert = lesen, aktion, dict(ablehnen or {}), verzoegert
         s.mass = 1.0
+        s.tabspalte = None
         s.taten, s.tokens, s.gen, s.scroll, s.ablage, s.bei_tat, s.bei_vorn = [], {}, 0, 0, 0, lambda: None, lambda pid: None
 
     # ---------- Helfer der Apps ----------
+    def da(s, k): return k not in ZUSATZ or k in s.extra
+    def lade(s, sek):   # die App zeigt eine Weile nur "Wird geladen"
+        if sek: s.laedt_bis = time.time() + sek
     def ablage_stand(s): return s.ablage   # wie Cua: Aenderungszaehler, damit der Kern ein wirkungsloses cmd+c merkt
     def mail(s, i): return next((m for m in s.z["mails"] if m["id"] == i), None)
     def dialog(s, text, knoepfe, felder=None):
@@ -478,7 +513,7 @@ class Welt:
         f = {"Spotlight-Suche": ""}
         def los():
             q = f["Spotlight-Suche"].strip().lower()
-            app = next((a for a, (_, namen) in APPS.items() if q and any(n.startswith(q) for n in namen)), None)
+            app = next((a for a, (_, namen) in APPS.items() if q and s.da(a) and any(n.startswith(q) for n in namen)), None)
             if app: s.nach_vorn(app)
         s.dialog("Spotlight", [("Öffnen", los)], f)
 
@@ -503,12 +538,17 @@ class Welt:
         aus[0]["parent_index"] = 0
         leiste = dazu(N("AXMenuBar"), 0, (0, 0, 1728, 24))
         for i, m in enumerate(("Apple", APPS[s.z["app"]][0], "Ablage", "Bearbeiten", "Darstellung", "Fenster", "Hilfe")): dazu(N("AXMenuBarItem", m), leiste, (i * 90, 0, 80, 24))
+        if time.time() < s.laedt_bis: fest, liste = [N("AXBusyIndicator", "Wird geladen"), T("Wird geladen …")], []
+        rollen = s.scroll
+        if s.virtuell and liste and liste[0]["rolle"] != "AXWebArea":   # wie echte lange Listen: nur die sichtbaren Zeilen stehen im Baum
+            s.scroll = max(0, min(s.scroll, len(liste) - s.virtuell)); liste = liste[s.scroll:s.scroll + s.virtuell]; rollen = 0
         pos = [0]
         def lege(n, vater, rollt=False, web=False):
             breit = 1 if rollt or web or n.get("mehrzeilig") or n["rolle"] == "AXStaticText" else 4
             if breit == 1 and pos[0] % 4: pos[0] += 4 - pos[0] % 4
             reihe, spalte = pos[0] // 4, pos[0] % 4
-            frame = (b["x"] + 20 + 290 * spalte, b["y"] + 30 + 22 * reihe - (s.scroll * 22 if rollt else 0), 1100 if breit == 1 else 270, 20)
+            frame = (b["x"] + 20 + 290 * spalte, b["y"] + 30 + 22 * reihe - (rollen * 22 if rollt else 0), 1100 if breit == 1 else 270, 20)
+            if n.get("frame"): frame = (b["x"] + n["frame"][0], b["y"] + n["frame"][1], n["frame"][2], n["frame"][3])
             i = dazu(n, vater, frame, web); pos[0] += 4 if breit == 1 else 1
             for c in n.get("kinder", ()): lege(c, i, rollt, web or n["rolle"] == "AXWebArea")
         for n in fest: lege(n, wurzel)
@@ -545,22 +585,25 @@ class Welt:
         ok = lambda **d: {"structuredContent": d}
         fehler = lambda code: {"isError": True, "structuredContent": {"code": code}}
         if werkzeug == "list_windows":
-            apps = [k for k, p in PID.items() if a.get("pid", p) == p]
+            apps = [k for k, p in PID.items() if a.get("pid", p) == p and s.da(k)]
             return ok(windows=[s.fenster(k) for k in apps])
-        if werkzeug == "list_apps": return ok(apps=[dict(pid=p, name=APPS[k][0], active=k == s.z["app"]) for k, p in PID.items()])
+        if werkzeug == "list_apps": return ok(apps=[dict(pid=p, name=APPS[k][0], active=k == s.z["app"]) for k, p in PID.items() if s.da(k)])
         if werkzeug in ("get_window_state", "get_desktop_state"):
             time.sleep(s.lesen)
             app = next((k for k, p in PID.items() if p == a.get("pid")), s.z["app"])
             if a.get("include_accessibility_tree") is False or werkzeug == "get_desktop_state":
                 if app != "bild":
-                    foto, s.mass = bildschirmfoto(s.baum()[1] if app == s.z["app"] else [], a.get("max_image_dimension"))
+                    el, kn = s.baum()[1:] if app == s.z["app"] else ([], [])
+                    foto, s.mass = bildschirmfoto(el, a.get("max_image_dimension"), kn)
                     if not foto: return ok()
                     return dict(structuredContent=dict(screenshot_width=foto[1][0], screenshot_height=foto[1][1]), content=[dict(type="image", data=base64.b64encode(foto[0]).decode())])
                 return dict(structuredContent=dict(screenshot_width=600, screenshot_height=400), content=[dict(type="image", data=base64.b64encode(zeichne()).decode())])
             if app != s.z["app"]: return ok(elements=[])
             return ok(elements=s.baum()[1])
         if werkzeug == "clipboard_read": return ok(text=s.z["zwischen"])
+        s.t_erste = s.t_erste or time.time()   # Beginn der ersten Aktion: die Schein-Wartezeit zaehlt nicht zu "erste Aktion"
         time.sleep(s.aktion)
+        vorher = copy.deepcopy({k: s.z[k] for k in ("fs", "zellen", "mails")})
         s.taten.append((werkzeug, {k: v for k, v in a.items() if k != "session"}))
         try:
             n = s.ablehnen.get(werkzeug, 0)
@@ -571,6 +614,9 @@ class Welt:
             if r: return fehler(r)
             return ok(pid=PID[s.z["app"]]) if werkzeug == "launch_app" else ok()
         finally:
+            if any(s.z[k] != v for k, v in vorher.items()) and not s.z.pop("_zurueck", False): s.undo.append(vorher)
+            if s.vordraengen and len(s.taten) >= s.vordraengen[0]:
+                app, s.vordraengen = s.vordraengen[1], None; s.nach_vorn(app)
             if s.stoer and len(s.taten) >= s.stoer[0] and not s.z["dlg"]:
                 _, text, namen = s.stoer; s.stoer = None
                 s.dialog(text, [(n, None) for n in namen]); s.z["gestoert"] = True
@@ -587,7 +633,7 @@ class Welt:
         z = s.z
         if werkzeug == "launch_app":
             name = str(a.get("name", "")).rsplit("/", 1)[-1].removesuffix(".app").lower()
-            app = next((k for k, (n, al) in APPS.items() if name == n.lower() or name in al), None)
+            app = next((k for k, (n, al) in APPS.items() if s.da(k) and (name == n.lower() or name in al)), None)
             if not app: return "app_not_found"
             s.nach_vorn(app); return None
         if werkzeug == "bring_to_front":
@@ -641,6 +687,7 @@ class Welt:
             return None
         if werkzeug == "invoke_menu":
             teil = re.sub(r"[….]+$", "", (a.get("path") or [""])[-1]).strip().lower()
+            if teil in ("widerrufen", "rückgängig") and z["app"] in ("finder", "excel", "mail"): return s.taste("cmd+z")
             fn = s.sicht()[4].get(teil)
             if not fn: return "menu_item_not_found"
             fn(); return None
@@ -659,7 +706,7 @@ class Welt:
     def schreibe(s, n, text, ersetzen=False):
         z = s.z
         if n is not None and n.get("feld"):
-            if not (z["fokus"] and z["fokus"][1] == n["fid"]): z["fokus"] = (z["app"], n["fid"], bool(n.get("ganz")))
+            if not (z["fokus"] and z["fokus"][1] == n["fid"]): z["fokus"] = (z["app"], n["fid"], bool(n.get("ganz"))); n.get("beim_klick") and n["beim_klick"]()   # wie Excel: die beschriebene Zelle wird aktiv
         else: n = s.feld_im_fokus()
         if not n: return None   # Tasten ins Leere: wie im echten Leben keine Meldung
         d, k = n["feld"]; alles = z["fokus"][2]; n.get("vor") and n["vor"]()
@@ -699,6 +746,9 @@ class Welt:
             if t == "tab" and z["app"] != "excel":
                 felder = [n for n in s.baum()[2] if n.get("feld")]
                 i = next(i for i, n in enumerate(felder) if n["fid"] == f["fid"]); z["fokus"] = (z["app"], felder[(i + 1) % len(felder)]["fid"], True); return None
+        if t == "cmd+z" and z["app"] in ("finder", "excel", "mail"):
+            if s.undo: z.update(s.undo.pop()); z["_zurueck"] = True
+            return None
         fn = s.sicht()[3].get(t)
         if fn: fn()
         return None

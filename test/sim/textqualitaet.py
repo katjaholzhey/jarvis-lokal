@@ -34,6 +34,26 @@ def fein(text, soll=(), woertlich=None, satz=True):
     return f
 
 
+DU = r"\b([Dd]u|[Dd]ir|[Dd]ich|[Dd]ein\w*|[Ee]uch|[Ee]uer|[Ee]ure\w*)\b"
+SIE = r"\b(Sie|Ihnen|Ihr(e[mnrs]?)?)\b"   # nur gross: die Anrede
+ANREDE = r"(Hallo|Liebe[rs]?|Guten (Tag|Morgen|Abend)|Sehr geehrte[rs]?|Hi|Moin)\b"
+SCHLUSS = r"(Gr(ü|u)(ß|ss)e?n?|Gruß)\b"
+
+
+def form(text, anrede=None, brief=False):
+    """Du/Sie durchgehalten, Anrede und Gruss, nichts doppelt geschrieben."""
+    f = []
+    if anrede:
+        soll, nie = (DU, SIE) if anrede == "du" else (SIE, DU)
+        if m := re.search(nie, text): f.append(("Du/Sie gemischt", m[0]))
+        elif not re.search(soll, text): f.append(("Anrede fehlt", anrede))
+    if brief and not (re.match(r"\s*" + ANREDE, text) and re.search(SCHLUSS, text[-80:])): f.append(("Anrede oder Gruß fehlt", text[:20] + " … " + text[-20:]))
+    saetze = [s.strip().lower() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) > 12]
+    if len(saetze) != len(set(saetze)) or len(re.findall(r"(?m)^\s*(Hallo|Liebe[r]?|Sehr geehrte)\b", text)) > 1 or len(re.findall(r"(Viele|Liebe|Beste|Freundliche|Herzliche)n? Gr(ü|u)", text)) > 1:
+        f.append(("Doppelt geschrieben", text[:40]))
+    return f
+
+
 def textfehler(sz, w, gesagt):
     """[(Unterart, Fundstelle)] fuer einen Lauf."""
     teile, vorher = [], None
@@ -48,7 +68,7 @@ def textfehler(sz, w, gesagt):
         t = sz["text"]
         try: inhalt = t["feld"](w.z)
         except (KeyError, TypeError, IndexError, StopIteration): inhalt = ""
-        if inhalt: f += fein(inhalt, t["soll"], t.get("woertlich"), t.get("satz", True))
+        if inhalt: f += fein(inhalt, t["soll"], t.get("woertlich"), t.get("satz", True)) + (form(inhalt, t.get("anrede"), t.get("brief")) if "brief" in t else [])
     return list(dict((a, (a, b)) for a, b in f).values())
 
 

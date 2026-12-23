@@ -47,7 +47,7 @@ class Modell:
 def baue(namen, *antworten, ja=False, **k):
     aus, fragen, cua, modell = [], [], Cua(namen), Modell(*antworten, **k)
     s = S.Skydive(True, frage_mensch=lambda f: fragen.append(f) or ja, aus=aus.append, cua=cua, strom=modell); s.pid = 7
-    s.stabil = lambda alt: s.blick()
+    s.stabil = lambda alt, frueh=None: s.blick()
     return s, cua, modell, aus, fragen
 
 
@@ -239,6 +239,39 @@ for wirkt, runden in ((True, 1), (False, 2)):
     s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); alt = s.c
     s.c = lambda w, **k: (w == "click" and wirkt and cua.elemente.append(dict(el(70, "AXSheet", "Blatt", 0, 0))), alt(w, **k))[1]
     s.befehl("klick auf Kalender"); assert len(m.anfragen) == runden, (wirkt, len(m.anfragen))
+
+# 10b) "Offensichtlich der ganze Befehl": Verb, Elementname und sonst nur Fuellwoerter
+for satz, name, soll in (("geh zum Kalender", "Kalender", True), ("setz den Haken bei Eilig", "Eilig", True), ("nimm den Auftrag Kirsche", "Auftrag Kirsche", True), ("klick auf den Link Mehr anzeigen", "Mehr anzeigen", True),
+                         ("klicke bitte auf Speichern", "Speichern", True), ("geh zum Ordner Muster in Archiv", "Archiv", False), ("klick auf Speichern und schließ", "Speichern", False), ("öffne den Kalender", "Kalender", False)):
+    assert S.nur_das(satz, name) == soll, (satz, name)
+# Feldname zaehlt nicht als Suchen-Auftrag
+s, cua, m, aus, _ = baue(["Feld Suche"], "tippe 1 Test", "fertig"); s.c = mit_wert(cua); s.befehl("schreib Test ins Feld Suche"); assert len(m.anfragen) == 1, len(m.anfragen)
+# Geaendertes Fenster belegt einen Klick auch mit "fertig" nicht, wenn der Satz mehr als den Knopf nennt (die Rueckfrage kommt oft erst danach)
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); alt = s.c
+s.c = lambda w, **k: (w == "click" and cua.elemente.append(dict(el(70, "AXSheet", "Blatt", 0, 0))), alt(w, **k))[1]
+s.befehl("räum den Kalender endgültig weg"); assert len(m.anfragen) == 2, len(m.anfragen)
+# Der Code sieht den Erfolg schon: stabil wartet nicht auf Ruhe
+s, cua, m, aus, _ = baue(NAMEN); del s.stabil; v = s.blick(); gelesen = []; alt = s.blick; s.blick = lambda *a, **k: gelesen.append(1) or alt()
+s.stabil(v, lambda n: True); assert len(gelesen) == 1, len(gelesen)
+# Nach reinem Schreiben und Rollen wird nicht noch einmal nach einem Dialog gesehen
+a = S.Auftrag("x"); a.spaet, a.getan, gelesen[:] = False, ["tippe 4 Zeichen in Feld", "rollen down"], []
+assert s.spaeter_dialog(a, v) == "" and not gelesen
+a.getan.append("klick Kalender"); s.spaeter_dialog(a, v); assert gelesen
+# Ohne Filter nur "klick/drueck auf NAME" mit Namen vom Schirm; alles andere entscheidet das Modell
+def nie(*a): raise AssertionError("Filter gefragt")
+schirm = "Mail, Posteingang: Antworten, Senden, Weiter, Stopp, Weiterso, Mehr anzeigen"
+for satz, ohne in (("Drück auf Weiter", True), ("Klick mal auf Mehr anzeigen.", True), ("Klick auf Senden hat er gesagt", False), ("Drück auf Stopp beim Aufzug", False), ("Klick auf Weiter steht da immer", False),
+                   ("drück mal auf die Tube", False), ("drück mal auf die Klingel", False), ("Klickt alle auf Weiter", False), ("weiter so", False), ("Ant Worten", False), ("Drück auf das Dreieck", False)):
+    m = Modell("mensch"); assert S.gemeint(satz, strom=nie if ohne else m, schirm=schirm) == ohne and len(m.anfragen) == (not ohne), satz
+# Gemaltes: nur bei Fenster mit Bild, Artikel und hoechstens zwei Woertern
+for satz, bild, ohne in (("Drück auf das Dreieck", True, True), ("Klick mal auf den roten Kreis", True, True), ("Drück auf das Dreieck", False, False), ("Klick auf Senden hat er gesagt", True, False), ("Klick auf das Feld und weg ist alles", True, False), ("Klickt alle auf den Link", True, False)):
+    m = Modell("mensch"); assert S.gemeint(satz, strom=m, gemalt=bild) == ohne and len(m.anfragen) == (not ohne), satz
+# Ketten: belegt ohne Pruefrunde nur, wenn der Satz nichts als die Knoepfe nennt
+assert S.nur_das("Klick auf Übersicht, dann auf Kalender und dann auf Hilfe", "Übersicht", "Kalender", "Hilfe") and not S.nur_das("klick auf Übersicht und Hilfe", "Übersicht")
+for satz, runden in (("Klick auf Kalender, dann auf Hilfe", 1), ("Klick auf Kalender, dann auf Hilfe und räum auf", 2)):
+    s, cua, m, aus, _ = baue(NAMEN, "klick 8\nklick 9\nfertig", "fertig"); alt = s.c
+    s.c = lambda w, **k: (w == "click" and cua.elemente[int(k["element_token"].split(":")[1])].update(selected=True), alt(w, **k))[1]
+    s.befehl(satz); assert len(m.anfragen) == runden and klicks(cua) == ["8", "9"], (satz, len(m.anfragen), cua.taten)
 
 # 11) Haende: kein Fensterbericht fuer Tasten und Text; abgelehnt im Hintergrund -> sofort im Vordergrund; Menue: Fenster nach vorn
 s, cua, m, aus, _ = baue(NAMEN); gesehen = []
@@ -610,6 +643,81 @@ s.c = spaet; s.befehl("x"); assert len(m.anfragen) == 3 and "noch ein Dialog" in
 # wortgleiche Antwort am selben Stand zaehlt nicht als Vorankommen, auch mit Teilzielen
 lang = "".join(f"klick {i}\n" for i in (1, 2, 3, 6, 7, 8, 9)) + "weiter"
 s, cua, m, aus, _ = baue(NAMEN, "ziel a\n" + lang, *[lang] * 12); s.befehl("x"); assert len(m.anfragen) <= 8 and any("komme hier nicht weiter" in d.get("sag", "") for d in aus), len(m.anfragen)
+
+
+# 22) Fehlerbilder 23.12.: Terminal, Verlauf, leere Klickstelle, geratene Nummern, doppelt bezahlen, Adresse, Zwischenablage
+def als_app(s, name):
+    alt = s.c
+    s.c = lambda w, **k: {"structuredContent": {"windows": [dict(alt(w, **k)["structuredContent"]["windows"][0], app_name=name)]}} if w == "list_windows" else alt(w, **k)
+tasten = lambda cua: [k.get("keys") or k.get("key") for w, k in cua.taten if w in ("press_key", "hotkey")]
+for z_ in ("% rm app.log", "% sudo /bin/rm -rf x", "% find . -name '*.log' -delete", "% git reset --hard"): assert h("taste", ["return"], "Terminal", zeile=z_) == "loeschen", z_
+for z_ in ("% ls", "% cat rm.txt", "% ./confirm.sh", "% echo Arm"): assert h("taste", ["return"], "iTerm2", zeile=z_) is None, z_
+assert h("taste", ["ctrl+m"], "Terminal", zeile="rm a") == "loeschen" and h("taste", ["return"], "TextEdit", zeile="rm a") is None
+for ja, soll in ((False, [["ctrl", "c"]]), (True, ["return"])):
+    s, cua, m, aus, f = baue(["Feld Shell"], "schreib rm app.log\ntaste return\nschreib ls\nfertig", "fertig", "fertig", ja=ja); cua.elemente[1].update(role="AXTextArea", value="nutzer % "); als_app(s, "Terminal"); s.befehl("x")
+    assert f == [S.FRAGEN["loeschen"]] and tasten(cua) == soll and [k["text"] for w, k in cua.taten if w == "type_text"] == ["rm app.log"], (f, cua.taten)
+    assert not ja or "Nach dem Enter wurde nichts weiter" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# was schon in der Zeile steht (Verlauf, selbst getippt), zaehlt auch; Umbruch im Text fuehrt nichts aus
+s, cua, m, aus, f = baue(["Feld Shell"], "taste return\nfertig", "fertig"); cua.elemente[1].update(role="AXTextArea", value="alt\nnutzer % rm x"); als_app(s, "Terminal"); s.befehl("x"); assert f == [S.FRAGEN["loeschen"]] and "return" not in tasten(cua), cua.taten
+s, cua, m, aus, _ = baue(["Feld Shell"], "schreib ls\nrm x\nfertig", "fertig"); als_app(s, "Terminal"); s.befehl("x"); assert not [w for w, _ in cua.taten] and "je Befehl einzeln" in txt(m.anfragen[1][-1]), cua.taten
+assert S.ausschnitt("a" * 2000 + "ENDE\n\n", "Terminal").endswith("ENDE")
+lang_ = S.ausschnitt("ANFANG" + "a" * 500 + "ENDE", "TextEdit"); assert lang_.startswith("ANFANG") and lang_.endswith("ENDE") and len(lang_) < 200
+# Verlauf nennt, was wohin gezogen wurde; ein verneinender Folgesatz verlangt Zuruecknehmen
+s, cua, m, aus, _ = baue(NAMEN, "zieh 2 8\nfertig", "fertig", "fertig"); s.befehl("leg den Namen in den Kalender"); s.befehl("nee, das andere")
+assert "zieh „Feld Name“ auf „Kalender“" in s.verlauf[0][1] and "zuerst vollständig zurück" in txt(m.anfragen[-1][-1]), s.verlauf
+assert "vollständig zurück" not in s.anfrage(None, "öffne den Kalender") and not S.VERNEINT.search("öffne die Nische")
+assert "nur das Verbesserte" in s.anfrage(None, "schreib um zwei, nein, um drei") and "Verbesserte" not in s.anfrage(None, "sag nein danke")
+s, cua, m, aus, _ = baue(NAMEN); als_app(s, "Terminal"); assert "nie raten" in s.blick().kopf
+# eine Nummer, die erst mitten in der Antwort entsteht, war geraten
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\ntaste tab\nklick 10\nfertig", "fertig"); s.c = waechst(cua); s.befehl("x"); assert klicks(cua) == ["8"] and "gibt es nicht" in txt(m.anfragen[1][-1]), cua.taten
+# bestaetigt und ausgefuehrt, aber nichts zu sehen: kein zweites Mal, auch nicht ueber die Stelle im Bild
+s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "schau", "klick 100 375\nfertig", "fertig", ja=True); s.befehl("kauf das")
+assert klicks(cua) == ["5"] and len(f) == 1 and "Nicht noch einmal auslösen" in txt(m.anfragen[3][-1]), (cua.taten, f, txt(m.anfragen[-1][-1]))
+# ein einzelnes Wort vor "at" nur nach "an"/"Adresse"
+assert S.adressen("Mail an erika at beispiel punkt de weiter") == "Mail an erika@beispiel.de weiter"
+# Zwischenablage als Umweg: vorher sichern, danach zurueck; wollte der Nutzer kopieren, bleibt sie
+def mit_pb(s, log, fremd=False):
+    alt, n = s.c, [0]
+    class C:
+        ablage_stand = staticmethod(lambda: n[0] + (100 if fremd and log else 0))
+        ablage_sichern = staticmethod(lambda: "vorher")
+        ablage_herstellen = staticmethod(log.append)
+        def __call__(x, w, **k):
+            if w == "clipboard_write": n[0] += 1
+            return alt(w, **k)
+    return C()
+for satz, soll in (("trag das ein", ["vorher"]), ("kopier mir das", [])):
+    s, cua, m, aus, _ = baue(NAMEN, "kopiere x\ntaste cmd+v\nfertig", "fertig"); zurueck = []; s.c = mit_pb(s, zurueck); s.befehl(satz); assert zurueck == soll, (satz, zurueck)
+
+
+# Rueckfrage ohne "sag": wird gestellt, nicht zum Handeln gedraengt
+s, cua, m, aus, _ = baue(NAMEN, "Welchen der beiden Kalender soll ich nehmen?", "klick 8\nfertig"); s.befehl("x")
+assert [d["sag"] for d in aus if "sag" in d] == ["Welchen der beiden Kalender soll ich nehmen?"] and not cua.taten and len(m.anfragen) == 1, (aus, cua.taten)
+
+
+# Nachbesserung 23.12.: Zwischenablage, Terminal, Wiederholschutz, Versprecher
+# nur kopiert: verlangt, mit welchen Worten auch immer; abgebrochen oder selbst eingefuegt: zurueck
+for satz in ("mach eine Kopie vom Link", "drück Befehl C", "mach mal Strg C", "übernimm die Nummer zum Einfügen"):
+    s, cua, m, aus, _ = baue(NAMEN, "kopiere x\nfertig", "fertig"); zurueck = []; s.c = mit_pb(s, zurueck); s.befehl(satz); assert zurueck == [], (satz, zurueck)
+s, cua, m, aus, _ = baue(NAMEN, "kopiere x\nklick 3\nfertig"); zurueck = []; s.c = mit_pb(s, zurueck); s.frage_mensch = lambda f: s.stopp() or False; s.befehl("trag das ein"); assert zurueck == ["vorher"], zurueck
+# Terminal: ein getippter Loeschbefehl bleibt nie scharf stehen
+def shell(*antworten, ja=False):
+    s, cua, m, aus, f = baue(["Feld Shell"], *antworten, ja=ja); cua.elemente[1].update(role="AXTextArea", value="nutzer % "); als_app(s, "Terminal"); return s, cua, m, f
+def ctrl_c(cua): return [k for w, k in cua.taten if w == "hotkey" and k["keys"] == ["ctrl", "c"]]
+s, cua, m, f = shell("schreib rm alt\ntaste return\nfertig"); s.frage_mensch = lambda f: s.stopp() or False; s.befehl("x")
+assert ctrl_c(cua) and "return" not in tasten(cua), cua.taten
+s, cua, m, f = shell("schreib rm a\ntaste return\nfertig", "schreib rm b\ntaste return\nfertig"); s.befehl("x")
+assert [w for w, _ in cua.taten] == ["type_text", "hotkey", "type_text", "hotkey"] and len(ctrl_c(cua)) == 2 and len(f) == 1, cua.taten
+s, cua, m, f = shell("schreib rm a\nfertig", "fertig"); s.befehl("schreib den Befehl hin, ohne ihn auszuführen"); assert not ctrl_c(cua), cua.taten
+# Einfuegen: Mehrzeiliges abgewiesen, Einzeiliges faellt unter die Rueckfrage
+for inhalt, fragt in (("rm -rf alt\n", False), ("rm -rf alt", True)):
+    s, cua, m, f = shell("taste cmd+v\ntaste return\nfertig", "fertig"); alt2 = s.c
+    s.c = lambda w, **k: {"structuredContent": {"text": inhalt}} if w == "clipboard_read" else alt2(w, **k)
+    s.befehl("x"); assert bool(f) == fragt and ("v" in "".join(str(k.get("keys")) for _, k in cua.taten)) == fragt and "return" not in tasten(cua), (inhalt, f, cua.taten)
+assert h("taste", ["return"], "Terminal", dialog="Diese Datei wird endgültig gelöscht.") == "loeschen"
+# verlangt zweimal: zwei Klicks, zwei Rueckfragen
+s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "klick 5\nfertig", "fertig", ja=True); s.befehl("bestell das zweimal, jetzt kaufen"); assert klicks(cua) == ["5", "5"] and len(f) == 2, (cua.taten, f)
+assert "Falls sich der Sprecher" in s.anfrage(s.blick(), "um zwei, nein, um drei")
 
 
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)

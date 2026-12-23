@@ -3,7 +3,7 @@
 Aufruf: faehigkeiten.py [Nummern ...]   (SCRATCH=Ordner fuer Testdaten und Modellzeilen)
 Ein Schutz (class Schutz) laesst nur eigene Fenster durch: eigene Chrome-/TextEdit-Instanz, ein Finder-Testordner.
 Er lehnt Vordergrund-Eingabe ab (nie den Fokus nehmen) und faengt cmd+s in TextEdit ab (moegliche macOS-Rueckfrage)."""
-import json, os, shutil, signal, subprocess, sys, tempfile, threading, time
+import json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 T = Path(__file__).resolve().parent; sys.path.insert(0, str(T.parent))
@@ -39,6 +39,10 @@ class Schutz:
     def __init__(s): s.finder, s.name_pid, s.block, s.zwischen, s.chrome, s.fenster_ok = 0, {}, [], "", 0, set()
 
     def ablage_stand(s): return roh.ablage_stand()
+
+    def ablage_sichern(s): return roh.ablage_sichern()
+
+    def ablage_herstellen(s, x): return roh.ablage_herstellen(x)
 
     def eigen(s, w): return w["pid"] == s.chrome or (w["pid"], w["window_id"]) in s.fenster_ok
 
@@ -94,7 +98,8 @@ def rahmen(w, x, y, b, h): roh("set_window_frame", pid=w["pid"], window_id=w["wi
 def front():
     a = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
     t = subprocess.run(["lsappinfo", "info", "-only", "pid", a], capture_output=True, text=True).stdout
-    return int("".join(x for x in t.split("=")[-1] if x.isdigit()) or 0)
+    m = re.search(r'pid"?\s*=\s*(\d+)', t)   # macOS 27 haengt weitere Felder an: das letzte "=" ist nicht die pid
+    return int(m[1]) if m else 0
 
 
 def pb(js, ein=""):

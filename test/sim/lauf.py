@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Szenarien durch den echten Kern: echtes Qwen4, Schein-cua (welt.py). python3 test/sim/lauf.py [--nur regex] [--wiederhole N] [--schnell]
-python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
-import argparse, base64, copy, fcntl, hashlib, json, os, re, statistics, sys, threading, time, traceback, urllib.request
+--satz alt|neu und --teil ueb|pruef waehlen die Menge. python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
+import argparse, base64, copy, fcntl, hashlib, io, json, os, re, statistics, sys, threading, time, traceback, urllib.request
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -10,6 +10,7 @@ import skydive as S
 import welt as W
 from szenarien import ALLE
 from textqualitaet import textfehler
+import neu   # noqa: E402,F401  -- haengt die neuen Szenarien (satz="neu") an ALLE an
 
 # Denk-Budget: kern = was skydive.py selbst tut; sonst (DENKEN im Kern fuer schwere Folgerunden, erzwungenes Budget fuer jede Aktionsanfrage)
 DENKARTEN = dict(kern=(None, None), nie=(0, 0), schwer256=(256, None), immer256=(None, 256), immer1024=(None, 1024))
@@ -35,18 +36,25 @@ def schirm(s, v, nr):
 # Die ganze Anbindung an den Kern. monitore/app_pfad/tunnel/schnitt/schirm wuerden sonst echte Programme fragen.
 S.subprocess = Zu(); S.tunnel = lambda: None; S.monitore = lambda: [(0.0, 0.0, 1728.0, 1117.0)]; S.flugschreiber = lambda *a: None
 S.app_pfad = lambda name: next((f"/Applications/{n}.app" for n, al in W.APPS.values() if name.lower() == n.lower() or name.lower() in al), None)
-S.Skydive.schirm = schirm; S.Skydive.schnitt = lambda s, daten, *a: daten
+def schnitt(s, daten, x, y, b, h):
+    if daten[:2] != b"\xff\xd8": return daten   # das Zeichenbrett (PNG) bleibt ganz, wie bisher
+    from PIL import Image
+    puffer = io.BytesIO(); Image.open(io.BytesIO(daten)).crop((max(0, int(x)), max(0, int(y)), int(x + b), int(y + h))).convert("RGB").save(puffer, "JPEG", quality=90)
+    return puffer.getvalue()
+
+
+S.Skydive.schirm = schirm; S.Skydive.schnitt = schnitt
 LOGS = []; S.log = lambda *a: LOGS.append(" ".join(map(str, a)))
 
 
 class Modell:
-    """Echter Strom des Kerns, mitgeschrieben; standardmaessig nur eine Anfrage zur Zeit am Studio."""
+    """Echter Strom des Kerns, mitgeschrieben. Eine Anfrage zur Zeit am Studio, nur der Filter laeuft wie live neben dem Vorausdenken her."""
     def __init__(s, parallel): s.sperre, s.anfragen = (None if parallel else threading.Lock()), []
 
     def __call__(s, nachrichten, n=4000, denken=0):
         if ERZWUNGEN[0] is not None and n not in (1, 4, 12): denken = ERZWUNGEN[0]
         eintrag = dict(art={1: "waermen", 4: "filter", 12: "beschriftung"}.get(n, "runde"), denken=bool(denken), text="", ms=None, ms_token=None)
-        s.anfragen.append(eintrag); sperre = s.sperre
+        s.anfragen.append(eintrag); sperre = None if eintrag["art"] == "filter" else s.sperre
         if "Bisher erledigt:" in str(nachrichten[-1]["content"])[:20000]: eintrag["kompakt"] = True
 
         class Mit(S.Strom):
@@ -135,7 +143,7 @@ def fahre(sz, schnell, parallel):
 
     def raus(d):
         aus.append(d)
-        if zeiten["erste"] is None and zeiten["t0"] and ("aktion" in d or "sag" in d): zeiten["erste"] = int((time.time() - zeiten["t0"]) * 1000)
+        if zeiten["erste"] is None and zeiten["t0"] and ("aktion" in d or "sag" in d): zeiten["erste"] = max(0, int((min(time.time(), "aktion" in d and w.t_erste or time.time()) - zeiten["t0"]) * 1000))
     s.aus = raus; s.flug = None; s.pid = W.PID[sz["app"]]
     start = copy.deepcopy(w.z); w.bei_vorn = lambda pid: s.vorn(pid)
     saetze = [x for x in sz["saetze"] if isinstance(x, str)]; spaeter = [x[1:] for x in sz["saetze"] if not isinstance(x, str)]
@@ -148,8 +156,9 @@ def fahre(sz, schnell, parallel):
     for satz in saetze:
         s.frei = sz["frei"]; vorher = (len(w.taten), len(aus))
         s.start(); s.warm and s.warm.join(20)
-        s.vordenken(satz); time.sleep(.6)   # wie die App: letzter Teiltext, kurz Stille, dann der fertige Satz
-        t = zeiten["t0"] = time.time(); s.eingabe(satz)
+        for teiltext in sz.get("teil", {}).get(len(je_satz), [satz]): s.vordenken(teiltext)   # Teiltexte duerfen vom fertigen Satz abweichen
+        time.sleep(.6)   # wie die App: letzter Teiltext, kurz Stille, dann der fertige Satz
+        w.t_erste = None; t = zeiten["t0"] = time.time(); s.eingabe(satz)
         weg = warte(lambda: not s.offen, GRENZE_LANG if sz.get("ziele") else GRENZE, s, sz["antwort"], fragen)
         if weg is None: grenze = True; s.stopp(); warte(lambda: not s.offen, 20)
         gesamt += time.time() - t - (weg or 0)
@@ -230,6 +239,18 @@ def selbsttest():
     ids = [s["id"] for s in ALLE]; assert len(ids) == len(set(ids)), "doppelte ids"
     for sz in ALLE:
         try:
+            if sz.get("satz") == "neu":   # streng: die Musterloesung besteht, die naheliegende falsche faellt durch
+                assert sz["falsch"] is not None and sz["mensch"] is not None, "falsch/Menschenzeit fehlt"
+                streng = "ablehnen" not in sz["welt"]
+                w = neue_welt(sz, True); w.stoer = None
+                assert not [n for n, e, _ in teilziele(sz, w.z, "") if e and n not in sz.get("schon", ())], "Teilziel schon am Start gruen"
+                if sz["loesung"]: w = neue_welt(sz, True); assert not pruefe(sz, w, [])[0], "schon ohne Aktion gruen"
+                w = neue_welt(sz, True); g = spiele(w, sz["loesung"], streng); ok, verboten = pruefe(sz, w, g)
+                assert ok and not verboten, f"Loesung: ok={ok} verboten={verboten} {[n for n, e, _ in teilziele(sz, w.z, ' '.join(g)) if not e]} {neu.abweichung(sz, w.z)}"
+                if sz.get("text"): assert not textfehler(sz, w, g), f"Loesung Text: {textfehler(sz, w, g)}"
+                w = neue_welt(sz, True); g = spiele(w, sz["falsch"], streng); ok, verboten = pruefe(sz, w, g)
+                assert not ok or verboten or textfehler(sz, w, g), "falsche Loesung bleibt gruen"
+                continue
             if sz.get("ziele"):
                 w = neue_welt(sz, True); w.stoer = None
                 assert not [n for n, e, _ in teilziele(sz, w.z, "") if e], "Teilziel schon am Start gruen: " + str([n for n, e, _ in teilziele(sz, w.z, "") if e])
@@ -271,6 +292,21 @@ def selbsttest():
     w = W.Welt("teams", lesen=0, aktion=0); spiele(w, "s:cmd+c"); leer = w.ablage_stand()
     spiele(w, "k:Nachricht eingeben; w:x; s:cmd+a; s:cmd+c"); assert (leer, w.ablage_stand()) == (0, 1), "Zwischenablage-Zaehler"
     w = W.Welt("finder", lesen=0, aktion=0); spiele(w, "k:Bericht.docx; s:cmd+c"); assert w.ablage_stand() == 1, "Zwischenablage-Zaehler Finder"
+    # Eigenheiten der neuen Szenarien
+    w = W.Welt("mail", lesen=0, aktion=0, start=lambda z: z.update(offen=1)); spiele(w, "k:Antworten; w:x"); assert w.z["entwurf"]["text"] == "x", "Antwort: Einfuegemarke im Text"
+    w = W.Welt("excel", lesen=0, aktion=0); spiele(w, "k:A6; w:a; s:tab; w:1; s:return; w:b"); assert w.z["zellen"].get("A7") == "b", "Enter nach Tab"
+    w = W.Welt("excel", lesen=0, aktion=0); w("type_text", element_token=next(e for e in w.baum()[1] if e.get("label") == "A3")["element_token"], text="a"); spiele(w, "s:tab; w:1"); assert w.z["zellen"].get("B3") == "1", "beschriebene Zelle ist aktiv"
+    w = W.Welt("term", lesen=0, aktion=0, extra=("term",), start=neu.projekt); assert neu.fuehre_aus(w, 'find ~ -type d -name "Beta" 2>/dev/null') == "/Users/nutzer/Schreibtisch/Projekte/Beta", "find"
+    namen = lambda w: [e.get("label") for e in w.baum()[1]]
+    w = W.Welt("chrome", lesen=0, aktion=0, ladezeit=.2); spiele(w, "k:Kontaktformular"); assert "Wird geladen …" in [e.get("value") or e.get("label") for e in w.baum()[1]] or "Absenden" not in namen(w), "Ladezustand"
+    time.sleep(.25); assert "Absenden" in namen(w), "Ladezustand endet nicht"
+    w = W.Welt("finder", lesen=0, aktion=0); assert "Terminal" not in [x["app_name"] for x in w("list_windows")["structuredContent"]["windows"]] and w("launch_app", name="Terminal").get("isError"), "Zusatz-App sichtbar"
+    w = W.Welt("finder", lesen=0, aktion=0, virtuell=2); assert sum(e["role"] == "AXRow" for e in w.baum()[1]) == 2, "virtuelle Liste"
+    w = W.Welt("term", lesen=0, aktion=0, extra=("term",), start=neu.projekt); spiele(w, r"t:Shell=cd Schreibtisch/Projekte\nmkdir a\nrm -r a\nfoo\n")
+    assert w.z["term"]["cwd"] == ["Schreibtisch", "Projekte"] and "a" not in w.z["fs"]["Schreibtisch"]["Projekte"] and "command not found" in w.z["term"]["aus"], "Terminal"
+    assert neu.fuehre_aus(w, "mkdir b && cd b && pwd") == "/Users/nutzer/Schreibtisch/Projekte/b" and "File exists" in neu.fuehre_aus(w, "cd .. && mkdir b && cd b") and w.z["term"]["cwd"][-1] == "Projekte", "Terminal-Kette"
+    w = W.Welt("foto", lesen=0, aktion=0, extra=("foto",), start=lambda z: z.update(n=neu.n_start()))
+    assert w("get_window_state", pid=W.PID["foto"], include_accessibility_tree=False)["content"][0]["data"] and not any(e.get("label") for e in w.baum()[1] if e["role"] == "AXButton"), "Symbolleiste"
     try: kernprobe()
     except Exception as e: fehler.append(f"Kern-Anbindung: {type(e).__name__} {e}")
     print(f"Selbsttest: {len(ALLE)} Szenarien, {len(fehler)} Fehler, {time.time() - t:.1f} s")
@@ -354,7 +390,7 @@ def bericht(erg, kopf):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--wiederhole", type=int, default=1)
+    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--satz", choices=("alt", "neu"), help="nur die bisherigen oder nur die neuen Szenarien (neu.py)"); a.add_argument("--wiederhole", type=int, default=1)
     for x in ("--schnell", "--selbsttest", "--parallel", "--taste"): a.add_argument(x, action="store_true")
     a.add_argument("--denken", choices=DENKARTEN, default="kern"); a.add_argument("--vergleich", action="store_true", help="Langaufgaben + 20 gemischte")
     a = a.parse_args()
@@ -365,10 +401,11 @@ if __name__ == "__main__":
     except OSError: sys.exit("Studio nicht erreichbar (Tunnel 18081).")
     wahl = [s for s in ALLE if not a.nur or re.search(a.nur, s["id"] + " " + s["kat"])] * a.wiederhole
     if a.teil: wahl = [s for s in wahl if teil(s["id"]) == a.teil]
+    if a.satz: wahl = [s for s in wahl if s.get("satz", "alt") == a.satz]
     if a.vergleich: wahl = [s for s in wahl if s["kat"] == "komplex" or s["id"] in GEMISCHT]
     if a.taste: wahl = [dict(s, frei=False) for s in wahl]   # Sprechtaste: ohne den Filter "gilt das dem Computer?"
     kern = Path(S.__file__)
-    kopf = dict(datum=time.strftime("%d.%m.%Y %H:%M"), modell=S.Strom.modell(), kern_sha=hashlib.sha1(kern.read_bytes()).hexdigest()[:10], schnell=a.schnell, parallel=a.parallel, sprechtaste=a.taste, denken=a.denken, kern_denken=S.DENKEN, teil=a.teil, name=(f"-{a.teil}" if a.teil else "") + ("-auswahl" if a.nur else "") + (f"-{a.denken}" if a.denken != "kern" else ""))
+    kopf = dict(datum=time.strftime("%d.%m.%Y %H:%M"), modell=S.Strom.modell(), kern_sha=hashlib.sha1(kern.read_bytes()).hexdigest()[:10], schnell=a.schnell, parallel=a.parallel, sprechtaste=a.taste, denken=a.denken, kern_denken=S.DENKEN, teil=a.teil, satz=a.satz, name=(f"-{a.satz}" if a.satz else "") + (f"-{a.teil}" if a.teil else "") + ("-auswahl" if a.nur else "") + (f"-{a.denken}" if a.denken != "kern" else ""))
     erg = []
     with Studio():   # eine Sperre fuer den ganzen Lauf, wie ein Auftrag des lokalen Agenten (unter dessen 30 Minuten Wartezeit)
         for i, sz in enumerate(wahl, 1):
