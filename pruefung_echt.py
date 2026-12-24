@@ -5,7 +5,8 @@ Aufruf: pruefung_echt.py terminal|ablage|dialog|ketten|liste|scroll [Wiederholun
 Vorher die Lauf-Sperre nehmen (test/sim/.lauf.lock). Die Zwischenablage wird gesichert und zurueckgesetzt."""
 import importlib.machinery, importlib.util, json, os, re, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
-import skydive as S
+sys.path.insert(0, str(Path(__file__).resolve().parent / "test"))
+import aufbau, skydive as S
 from cua import Cua
 
 FIX = os.environ.get("FIX") == "1"
@@ -64,7 +65,7 @@ def warte(bis, sek=15):
 
 def neues_fenster(teil, **k):
     vorher = {w["window_id"] for w in fenster_roh()}; vorn = front()
-    roh("launch_app", 40, **k)
+    aufbau.starte(roh, **k)
     w = warte(lambda: next((w for w in fenster_roh() if w["window_id"] not in vorher and w["layer"] == 0 and w["bounds"]["height"] > 100 and teil in (w["title"] or "")), None), 20)
     assert w, f"Fenster {teil} fehlt"
     time.sleep(1)

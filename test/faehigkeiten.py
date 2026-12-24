@@ -7,7 +7,7 @@ import json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 T = Path(__file__).resolve().parent; sys.path.insert(0, str(T.parent))
-import skydive as S
+import aufbau, skydive as S
 from cua import Cua
 
 D = Path(os.environ.get("SCRATCH") or tempfile.mkdtemp()) / "faehig"; shutil.rmtree(D, ignore_errors=True); (D / "flug").mkdir(parents=True)
@@ -86,7 +86,7 @@ def warte(bis, sek=12):
 def oeffne(filter_, **k):
     """Eigene Instanz im Hintergrund starten und ihr Fenster finden."""
     vorher = {w["window_id"] for w in fenster_roh()}
-    r = roh("launch_app", 40, **k); pid = (r.get("structuredContent") or {}).get("pid")
+    r = aufbau.starte(roh, **k); pid = (r.get("structuredContent") or {}).get("pid")
     w = warte(lambda: next((w for w in fenster_roh() if w["window_id"] not in vorher and w["layer"] == 0 and filter_ in (w["title"] or "")), None), 20)
     assert w, f"Fenster {filter_} fehlt (pid {pid}, {str(r.get('structuredContent'))[:120]})"
     return w
@@ -117,7 +117,7 @@ def pb_zurueck(j):
 # ---------- Aufbau ----------
 S.tunnel()
 vorn0 = front()
-chrome = oeffne("Faehigkeiten", bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--window-size=1100,950", "--new-window", url()])
+chrome = oeffne("Faehigkeiten", bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--window-size=1100,950", "--new-window", url(), url("?zwei")])   # zweiter Tab gleich beim Start: jeder weitere Start holt Chrome kurz nach vorn
 te = oeffne("Faehigbrief", bundle_id="com.apple.TextEdit", creates_new_application_instance=True, urls=[str(BRIEF)])
 fi = oeffne("FaehigOrdner", bundle_id="com.apple.finder", urls=[str(O)])
 c.finder, c.chrome, c.fenster_ok = fi["pid"], chrome["pid"], {(te["pid"], te["window_id"]), (fi["pid"], fi["window_id"])}
@@ -127,7 +127,6 @@ CH = (x0, y0, 1100, 970)
 rahmen(chrome, *CH); rahmen(te, x0 + 1130, y0, 600, 400); rahmen(fi, x0 + 1130, y0 + 430, 700, 450); time.sleep(1)
 
 aus, gefragt, ANTWORT, HAKEN, LOG, ALARM = [], [], [False], [], [], []
-roh("launch_app", 30, bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", url("?zwei")])   # zweiter Tab per Adresse (eigene Instanz)
 time.sleep(2)
 if front() != vorn0:   # beim Oeffnen kam ein Testfenster nach vorn: erst das vorige Programm zurueckholen, dann die Wache scharf stellen
     roh("bring_to_front", pid=vorn0); warte(lambda: front() == vorn0, 5)

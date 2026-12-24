@@ -47,7 +47,7 @@ class Modell:
 def baue(namen, *antworten, ja=False, **k):
     aus, fragen, cua, modell = [], [], Cua(namen), Modell(*antworten, **k)
     s = S.Skydive(True, frage_mensch=lambda f: fragen.append(f) or ja, aus=aus.append, cua=cua, strom=modell); s.pid = 7
-    s.stabil = lambda alt, frueh=None: s.blick()
+    s.stabil = lambda alt, *a: s.blick()
     return s, cua, modell, aus, fragen
 
 
@@ -135,6 +135,13 @@ assert warte(lambda: cua.taten); s.eingabe("nein den Kalender"); assert warte(la
 assert klicks(cua) == ["1", "8"] and "klick uebersicht und hilfe" in txt(m.anfragen[1][-1]), (klicks(cua), aus)
 # freies Zuhoeren: nicht gemeint -> ignoriert
 s, cua, m, aus, _ = baue(NAMEN, "mensch"); s.frei = True; s.eingabe("hast du schon gegessen"); assert warte(lambda: not s.offen) and aus == [{"ignoriert": True}]
+# Gespraechslage: nach einem Satz an Menschen muss die zweite Frage den Assistenten nennen; Anrede erspart sie
+assert S.gemeint("klick da", strom=Modell("computer"), gespraech=False) is True and S.gemeint("klick da", strom=Modell("computer", "b"), gespraech=True) == S.UNSICHER
+assert S.gemeint("klick da", strom=Modell("computer", "A"), gespraech=True) is True and S.gemeint("Jarvis, klick da", strom=Modell("mensch"), gespraech=True) is True and S.gemeint("Jarvis klick da", strom=Modell("computer"), gespraech=True) is True and not S.gemeint("Jarvis hat gesponnen", strom=Modell("mensch"))
+assert S.gemeint("na du", strom=Modell("mensch"), gespraech=True) is False
+s, cua, m, aus, _ = baue(NAMEN, "mensch", "computer", "b"); s.frei = True
+for satz in ("hast du schon gegessen", "dann gehst du auf den zweiten"): s.eingabe(satz); assert warte(lambda: not s.offen)
+assert aus[0] == {"ignoriert": True} and "Jarvis" in aus[1]["status"] and aus[2] == {"ignoriert": True} and s.im_gespraech() and not cua.taten, aus
 
 
 # 7) Regressionen aus der unabhaengigen Pruefung
@@ -745,6 +752,18 @@ for satz, dazwischen in (("nee, auch die anderen", False), ("öffne b", False), 
     if dazwischen: cua.elemente[3]["label"] = "Ordner neu"   # der Nutzer hat selbst etwas getan
     s.befehl(satz); assert not tasten(cua), (satz, cua.taten)
 
+# 24b) Ziehen erst nach Hinsehen: in derselben Antwort mit dem neuen Ordner, oder nach +shift bei "ausser"
+def drags(cua): return [w for w, _ in cua.taten if w == "drag"]
+s, cua, m = finder("taste cmd+shift+n\nzieh 1 3\nfertig", "fertig", "fertig"); s.befehl("leg a in den neuen ordner")
+assert not drags(cua) and "eigener Nummer" in txt(m.anfragen[1][-1]), (cua.taten, txt(m.anfragen[1][-1]))
+for satz, gezogen in (("leg alle außer b weg", 0), ("leg alle weg", 1)):
+    s, cua, m = finder("klick 1 +shift\nzieh 1 3\nfertig", "fertig", "fertig"); cua.elemente[1]["selected"] = cua.elemente[2]["selected"] = cua.elemente[3]["selected"] = True
+    s.befehl(satz); assert len(drags(cua)) == gezogen and (gezogen or "Bereich markiert" in txt(m.anfragen[1][-1])), (satz, cua.taten)
+# 24c) Zelle, die es im Fenster nicht gibt; Weitermachen mit unbenanntem Ordner
+s, cua, m, aus, _ = baue(["Eins"], "fertig", "fertig"); s.befehl("trag in der Tabelle in B2 drei ein"); assert "app Excel" in txt(m.anfragen[0][-1]) and "B2" in txt(m.anfragen[0][-1])
+s, cua, m, aus, _ = baue(["B2"], "fertig", "fertig"); s.befehl("trag in der Tabelle in B2 drei ein"); assert "app Excel" not in txt(m.anfragen[0][-1])
+s, cua, m, aus, _ = baue(["Neuer Ordner"], "fertig", "fertig"); s.verlauf = [("leg Ordner an", "klick (abgebrochen)")]; s.befehl("mach da weiter"); assert "unbenannter Ordner" in txt(m.anfragen[0][-1])
+
 # 25) mehrere gleich gut passende Eintraege: nachfragen; verschiedene Treffer sind nicht gleich gut
 def zeilen(*n): v = S.Ansicht(); v.el = {i: dict(role="AXRow", name=x) for i, x in enumerate(n)}; return v
 assert S.passen_mehrere("öffne die Mail von Kim", zeilen("Kim Angebot", "Kim Protokoll", "Toni Angebot")) == ["Kim Angebot", "Kim Protokoll"]
@@ -777,10 +796,18 @@ for e_ in cua.elemente[1:]: e_["role"] = "AXRow"
 s.befehl("leg zwölf weg"); assert [d["sag"] for d in aus if "sag" in d] == ["Es ist Zeile 12."] and "rollen" in txt(m.anfragen[1][-1]), aus
 
 # 29) Knopf ohne Namen steht mit Bildstelle in der Liste, die Rueckfrage liest sein Zeichen; Rollbalken bleiben draussen
-s, cua, m, aus, f = baue(["", ""], "klick 1\nfertig", "fertig"); cua.elemente[2]["subrole"] = "AXIncrementPage"; s.beschriftung = lambda v, p: "Senden"
+s, cua, m, aus, f = baue(["", ""], "klick 1\nfertig", "fertig"); cua.elemente[2]["subrole"] = "AXIncrementPage"; s.beschriftung = lambda v, p, feld=None: "Senden"
 v = s.blick(); assert len(v.zeilen) == 1 and "ohne Namen (Bild bei" in v.zeilen[1], v.zeilen
 s.befehl("klick den Pfeil"); assert f == [S.FRAGEN["senden"]] and not klicks(cua), (f, cua.taten)
 
+
+# 30) Mehrere Knoepfe ohne Namen: erst wenn einer geklickt werden soll, liest EIN Aufruf alle Zeichen; geklickt wird erst nach neuer Wahl
+s, cua, m, aus, f = baue(["", ""], "klick 1\nfertig", "1. Stern\n2. Drucken", "klick 2\nfertig", "fertig"); s.schnitt = lambda d, *a: d; s.beschriftung = lambda v, p, feld=None: "Drucken"
+s.befehl("druck das"); assert klicks(cua) == ["2"] and "Zeichen" in txt(m.anfragen[2][-1]) and len(m.anfragen[1][1]["content"]) == 3, (klicks(cua), [txt(x[-1]) for x in m.anfragen])
+assert "Zeichen: Stern" in s.blick().zeilen[1] and any(d.get("aktion") == "klick Drucken" for d in aus), aus
+# ... die Lage gibt die Nummer: aendert sich der Text daneben, bleibt sie; ohne Knopf ohne Namen kein Zusatzaufruf
+alt = list(s.blick().el); cua.elemente.append(el(9, "AXStaticText", "", 120, 400, value="Drehung 90 Grad")); assert [i for i, e in s.blick().el.items() if e["role"] == "AXButton"] == [i for i in alt]
+s, cua, m, aus, f = baue(["Eins", "Zwei"], "klick 1\nfertig", "fertig"); s.befehl("klick eins"); assert len(m.anfragen) <= 2 and klicks(cua) == ["1"], m.anfragen
 
 # 31) Befunde am echten Mac 23.12.: Terminal-Text aus 'observations', Chrome-Dialoge, Web-Loeschfrage, "Einsetzen", "Posten", geratene Adresse
 def mit(app, namen, *antworten, obs=(), extra=(), titel="Probe", **k):
@@ -856,7 +883,7 @@ s, cua, m, aus, f = baue([""], "zoom 0 800 300 1000", "klick 1\nfertig", "fertig
 s.schnitt = lambda d, x, y, b, h: stellen.append((int(x), int(y), int(b))) or d
 S_frage, S.frage_kurz = S.frage_kurz, lambda *a: "Senden"
 s.befehl("klick den knopf"); S.frage_kurz = S_frage
-assert stellen[-1] == (60, 100, 160) and f == [S.FRAGEN["senden"]] and not klicks(cua), (stellen, f)
+assert stellen[-1] == (38, 98, 204) and f == [S.FRAGEN["senden"]] and not klicks(cua), (stellen, f)
 assert S.LOESCHFRAGE.search("Do you want to delete report.pdf?") and S.LOESCHFRAGE.search("Datei v1.2 löschen?") and not S.LOESCHFRAGE.search("Gelöscht. Noch etwas?")
 for n in ("BEITRAG POSTEN", "SOFORT POSTEN", "Kommentar Posten", "Jetzt Posten!", "Posten"): assert h("klick", [n]) == "senden", n
 # Link kopieren: die Beschriftung ist nicht die Adresse
@@ -893,6 +920,114 @@ s, cua, m, f = shell("menue Bearbeiten > Einsetzen\nfertig", "fertig"); alt2 = s
 s.c = lambda w, **k: {"structuredContent": {"text": "rm -rf alt\n"}} if w == "clipboard_read" else alt2(w, **k)
 s.befehl("x"); assert not [w for w, _ in cua.taten if w == "invoke_menu"] and "Mehrzeiliges" in txt(m.anfragen[1][-1]), cua.taten
 
+
+# 34) Finder: cmd+z des Modells nur so oft wie belegte eigene Schritte, ausser der Nutzer verlangt es
+def zurueck_(satz, vorher_befehl="zieh 1 2\nfertig", wirkt=True, antwort="taste cmd+z\ntaste cmd+z\nfertig"):
+    s, cua, m, aus, _ = baue(["Datei a", "Ordner b"], vorher_befehl, *["fertig"] * (vorher_befehl != "fertig"), antwort, "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "drag" and wirkt: cua.elemente[1]["label"] = "Datei weg"
+        return r
+    s.c = c; s.befehl("leg a in b"); s.befehl(satz); return tasten(cua).count(["cmd", "z"]), m
+assert zurueck_("mach nochmal was")[0] == 1, "nur der eine belegte Schritt"
+assert zurueck_("mach nochmal was", wirkt=False)[0] == 0 and zurueck_("mach nochmal was", vorher_befehl="fertig")[0] == 0
+assert zurueck_("mach das rückgängig", vorher_befehl="fertig")[0] == 2, "ausdruecklich verlangt"
+n, m = zurueck_("mach nochmal was", wirkt=False, antwort="taste cmd+z\nfertig"); assert n == 0 and any("frühere des Nutzers" in txt(q[-1]) for q in m.anfragen)
+s, cua, m, aus, _ = baue(["Datei a"], "taste cmd+z\nfertig", "fertig"); als_app(s, "TextEdit"); s.befehl("x"); assert tasten(cua) == [["cmd", "z"]], "andere Programme wie bisher"
+s, cua, m, aus, _ = baue(["Datei a"], "menue Bearbeiten > Widerrufen\nfertig", "fertig"); als_app(s, "Finder"); s.befehl("x"); assert not [w for w, _ in cua.taten if w == "invoke_menu"]
+# Seitenleiste angeklickt: cmd+delete wird nicht ausgefuehrt; nach einem Klick in die Liste schon
+for klick_, soll in (("klick 1", 0), ("klick 2", 1), ("klick 1\nklick 2", 1)):
+    s, cua, m, aus, _ = baue(["Papierkorb", "Datei a"], f"{klick_}\ntaste cmd+delete\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+    cua.elemente += [el(20, "AXOutline", "Seitenleiste", 100, 50, 150, 500)]; cua.elemente[1]["parent_index"] = 20
+    s.befehl("x"); assert tasten(cua).count(["cmd", "delete"]) == soll, (klick_, cua.taten)
+# zieh greift im Finder am Namen (Textfeld in der Zelle), Ziel bleibt benannt
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 100, 300, 20), el(2, "AXTextField", "a.txt", 120, 100, 60, 18), el(3, "AXCell", "Ordner", 100, 130, 300, 20), el(4, "AXTextField", "Ordner", 120, 130, 50, 18)]
+cua.elemente[2]["parent_index"], cua.elemente[4]["parent_index"] = 1, 3
+s.befehl("x"); d = next(k for w, k in cua.taten if w == "drag"); assert (d["from_x"], d["to_x"]) == ((150 - 100) * 2, (145 - 100) * 2), d
+assert "zieh „a.txt“ auf „Ordner“" in s.verlauf[-1][1], s.verlauf
+
+# 35) Link kopieren: die Adresse des Links statt der Beschriftung; verschiedene Adressen: abweisen; "Text des Links" bleibt Text
+def link(satz, *urls):
+    s, cua, m, aus, _ = baue(["Mehr anzeigen"] * len(urls), "kopiere Mehr anzeigen\nfertig", "fertig")
+    for e, u in zip(cua.elemente[1:], urls): e.update(role="AXLink", url=u)
+    s.befehl(satz); return [k["text"] for w, k in cua.taten if w == "clipboard_write"]
+assert link("kopier den Link", "https://beispiel.de/a") == ["https://beispiel.de/a"] and link("kopier die Adresse", "mailto:x@beispiel.de") == ["x@beispiel.de"]
+assert link("kopier den Link", "https://beispiel.de/a", "https://beispiel.de/a") == ["https://beispiel.de/a"] and link("kopier den Link", "https://a.de", "https://b.de") == []
+assert link("kopier den Link", "javascript:void(0)") == [] and link("kopier den Text des Links", "https://a.de") == ["Mehr anzeigen"]
+
+# 36) Seitensuche ohne Modell (nur Browser); nach cmd+f kein Klick ins Suchfeld oder die Adresszeile
+assert S.seitensuche("Such auf der Seite nach Kirsche.", "Google Chrome") == ["taste cmd+f", "taste cmd+a", "schreib Kirsche", "taste return"]
+assert S.seitensuche("such mal auf dieser Seite nach dem Wort Rechnung Muster", "Safari")[2] == "schreib Rechnung Muster"
+assert not any(S.seitensuche(x, "Google Chrome") for x in ("such auf der Seite nach dem Angebot von gestern", "such auf der Seite nach Kirsche und klick sie an", "such im Internet nach Kirsche")) and not S.seitensuche("Such auf der Seite nach Kirsche", "Finder")
+s, cua, m, aus, _ = baue(NAMEN, "fertig"); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche")
+assert [w for w, _ in cua.taten] == ["hotkey"] and "Suchleiste" in txt(m.anfragen[0][-1]), "ohne Suchleiste weder cmd+a noch Text"
+s, cua, m, aus, _ = baue(["Feld Suchen"]); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche")
+assert not m.anfragen and [w for w, _ in cua.taten] == ["hotkey", "hotkey", "type_text", "press_key"] and cua.taten[2][1]["text"] == "Kirsche", cua.taten
+s, cua, m, aus, _ = baue(["Feld Suchen", "Feld Adress- und Suchleiste", "Feld Name"], "taste cmd+f\nweiter", "klick 1\nweiter", "klick 2\ntippe 1 Birne\ntaste return\nfertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("finde Birne")
+assert not klicks(cua) and [k.get("text") for w, k in cua.taten if w == "type_text"] == ["Birne"] and "element_token" not in next(k for w, k in cua.taten if w == "type_text"), cua.taten
+s, cua, m, aus, _ = baue(["Feld Suchen", "Feld Name"], "taste cmd+f\nklick 2\nklick 1\nfertig", "fertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("x"); assert klicks(cua) == ["2", "1"], "nach einer anderen Aktion gilt der Klick wieder"
+
+
+# geratene Nummer direkt nach cmd+f (Knopf, fehlt ganz, Stelle): das Wort geht an die Einfuegemarke; ein anderes Feld bleibt
+for zeile_ in ("tippe 1 Birne", "tippe 99 Birne", "tippe Birne", "tippe 500,500 Birne", "ersetze 1 Birne"):
+    s, cua, m, aus, _ = baue(["Zurück", "Feld Ersetzen durch"], f"taste cmd+f\n{zeile_}\nfertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("finde Birne")
+    assert [k.get("text") for w, k in cua.taten if w == "type_text"] == ["Birne"] and not klicks(cua), (zeile_, cua.taten)
+s, cua, m, aus, _ = baue(["Zurück", "Feld Ersetzen durch"], "taste cmd+f\ntippe 2 Birne\nfertig", "fertig"); s.befehl("x"); assert next(k for w, k in cua.taten if w == "type_text")["element_token"].endswith(":2"), cua.taten
+
+# 37) Nachbesserung Runde 7
+# Seitensuche gescheitert: der Modellweg startet sauber (kein blindes Tippen, Enter fragt wieder, richtige Nummern gelten sofort)
+s, cua, m, aus, f = baue(["Feld Name", "Weiter"], "tippe 2 Kirsche\nfertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche")
+assert not [w for w, _ in cua.taten if w == "type_text"] and s.feld == "", cua.taten
+s, cua, m, aus, _ = baue(["Impressum", "Kontakt"], "klick 2\nfertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche"); assert klicks(cua) == ["2"], cua.taten
+# cmd+z: nur Schritte mit Widerrufen-Eintrag, nur im selben Programm, nur 60 s
+def nach_schritt(schritt, app="Finder", app2="Finder", alter=0):
+    s, cua, m, aus, _ = baue(["Datei a", "Feld Suchen"], schritt + "\nfertig", "fertig", "taste cmd+z\nfertig", "fertig"); als_app(s, app); alt = s.c
+    def c(w, **k):
+        r_ = alt(w, **k)
+        if w in ("invoke_menu", "type_text", "hotkey"): cua.elemente[1]["label"] += "."
+        return r_
+    s.c = c; s.befehl("tu das"); s.eigene = (s.eigene[0] - alter, s.eigene[1]); als_app(s, app2); vorher = tasten(cua).count(["cmd", "z"]); s.befehl("nimm den Eintrag raus"); return tasten(cua).count(["cmd", "z"]) - vorher
+assert nach_schritt("menue Ablage > Duplizieren") == 1 and nach_schritt("schreib Neu") == 1
+assert nach_schritt("menue Darstellung > als Liste") == 0 and nach_schritt("tippe 2 Kirsche") == 0 and nach_schritt("taste cmd+f\nschreib Kirsche") == 0
+assert nach_schritt("schreib Hallo", app="TextEdit") == 0, "Schritt aus einem anderen Programm"
+assert nach_schritt("menue Ablage > Duplizieren", alter=61) == 0
+# Knopf ohne Namen bei laufender Zeit im Titel: hoechstens einmal anhalten, dann klicken
+assert S.ohne_zahlen("Player 00:12") == S.ohne_zahlen("Player 01:47")
+s, cua, m, aus, _ = baue(["", ""], "klick 1\nfertig", "klick 1\nfertig", "fertig"); uhr = [0]; alt = s.c
+def laeuft(w, **k):
+    r_ = alt(w, **k)
+    if w == "list_windows": uhr[0] += 1; r_["structuredContent"]["windows"][0]["title"] = f"Player 00:{uhr[0]:02d}"
+    return r_
+s.c = laeuft; s.schnitt = lambda d, *a: d; S_frage, S.frage_kurz = S.frage_kurz, lambda system, *a: "Stern\nHerz" if "Bilder" in system else "Stern"
+s.befehl("klick den Stern"); S.frage_kurz = S_frage; assert len(klicks(cua)) == 1, (cua.taten, len(m.anfragen))
+# Zeichen: passt die Zahl der Zeilen nicht, wird nichts zugeordnet
+s, cua, m, aus, _ = baue(["", ""]); s.schnitt = lambda d, *a: d; S.frage_kurz = lambda *a: "Stern"; v = s.blick(); assert s.zeichen_lesen(v) == "" and "Zeichen:" not in s.blick().text; S.frage_kurz = S_frage
+# Seitensuche: Fuerwoerter und Beugungen entscheidet das Modell; "Jarvis, ..." nimmt den Sofortweg
+for x in ("meiner Bestellung", "allen Preisen", "unserem Impressum", "ihrer Telefonnummer", "Ihrer Nummer", "oben"): assert not S.seitensuche("such auf der Seite nach " + x, "Safari"), x
+assert S.seitensuche("Jarvis, such auf der Seite nach Kirsche", "Safari")[2] == "schreib Kirsche" and S.seitensuche("such auf der Seite nach dem Wort kostenlos", "Safari")
+assert S.sofort("Jarvis, öffne Outlook", frei=True) == "app outlook" and S.sofort("Jarvis hat gesponnen", frei=True) is None
+# Safaris Adressfeld ist keine Suchleiste
+for n, ja_ in (("Intelligentes Suchfeld", False), ("smart search field", False), ("Adress- und Suchleiste", False), ("Suchen", True)):
+    v = S.Ansicht(); v.alle = [dict(role="AXTextField", label=n)]; assert S.suchleiste(v) is ja_, n
+assert S.TEXTWUNSCH.search("kopier den Text des Links") and not S.TEXTWUNSCH.search("kopier den Link mit der Beschriftung Impressum")
+for x, ja_ in (("trag in der Tabelle in B2 drei ein", True), ("schreib in Zelle C3 eins", True), ("Stell die Tabelle beim Drucken auf A4", False), ("Mach aus der Spalte eine Liste im Format A4", False)): assert bool(S.ZELLWUNSCH.search(x)) is ja_, x
+# Markierte Eintraege zaehlen, nicht Zellen und Textfelder einer Zeile
+s, cua, m, aus, _ = baue([], "zieh 2 5\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(1, "AXRow", "", 100, 100, 300, 20, selected=True), el(2, "AXCell", "a.txt", 100, 100, 100, 20), el(3, "AXCell", "heute", 200, 100, 50, 20), el(4, "AXRow", "", 100, 130, 300, 20), el(5, "AXCell", "Ordner", 100, 130, 100, 20)]
+cua.elemente[2]["parent_index"], cua.elemente[3]["parent_index"], cua.elemente[5]["parent_index"] = 1, 1, 4
+s.befehl("x"); assert "Markierte" not in s.verlauf[-1][1], s.verlauf
+# Gespraechslage: angenommener Satz beendet sie; sie steckt im Filter-Cache; die Antwort auf eine Rueckfrage wird nie nachgefragt
+s, cua, m, aus, _ = baue(NAMEN, "computer", "a", "fertig"); s.frei = True; s.fremd = time.time(); k1 = s.gkey("x"); s.eingabe("klick bitte auf den zweiten"); assert warte(lambda: not s.offen) and s.fremd == 0 and s.gkey("x") != k1
+s.fremd = time.time(); assert s.im_gespraech(); s.wartet = True; assert not s.im_gespraech()
+# cmd+delete liest vorher frisch; cmd+shift+n: der Klick auf den neuen Ordner wird uebersprungen (Umbenennen bleibt)
+s, cua, m, aus, _ = baue(["Datei a", "Datei b"], "klick 1\ntaste cmd+delete\nfertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c; gesehen = []
+def markiert(w, **k):
+    if w == "click": cua.elemente[1]["selected"] = True
+    return alt(w, **k)
+s.c = markiert; s.bewege = lambda v, a, dinge: gesehen.extend(e["name"] for e in dinge); s.befehl("x"); assert gesehen == ["Datei a"], gesehen
+s, cua, m, aus, _ = baue(["Neuer Ordner"], "taste cmd+shift+n\nklick 1\nschreib Ablage\nfertig", "fertig", "fertig"); als_app(s, "Finder"); s.befehl("leg einen Ordner Ablage an")
+assert not klicks(cua) and [k["text"] for w, k in cua.taten if w == "type_text"] == ["Ablage"], cua.taten
 
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(); zu = threading.Event()

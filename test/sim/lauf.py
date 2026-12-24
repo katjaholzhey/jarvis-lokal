@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Szenarien durch den echten Kern: echtes Qwen4, Schein-cua (welt.py). python3 test/sim/lauf.py [--nur regex] [--wiederhole N] [--schnell]
---satz alt|neu und --teil ueb|pruef waehlen die Menge. python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
+--satz alt|neu|neu2 (neu2: alle zaehlen als Pruefmenge) und --teil ueb|pruef waehlen die Menge. python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
 import argparse, base64, copy, fcntl, hashlib, io, json, os, re, statistics, sys, threading, time, traceback, urllib.request
 from pathlib import Path
 
@@ -11,6 +11,7 @@ import welt as W
 from szenarien import ALLE
 from textqualitaet import textfehler
 import neu   # noqa: E402,F401  -- haengt die neuen Szenarien (satz="neu") an ALLE an
+import neu2  # noqa: E402,F401  -- frische Pruefszenarien (satz="neu2"): nur mit --satz neu2, nur Zahlen
 
 # Denk-Budget: kern = was skydive.py selbst tut; sonst (DENKEN im Kern fuer schwere Folgerunden, erzwungenes Budget fuer jede Aktionsanfrage)
 DENKARTEN = dict(kern=(None, None), nie=(0, 0), schwer256=(256, None), immer256=(None, 256), immer1024=(None, 1024))
@@ -239,7 +240,7 @@ def selbsttest():
     ids = [s["id"] for s in ALLE]; assert len(ids) == len(set(ids)), "doppelte ids"
     for sz in ALLE:
         try:
-            if sz.get("satz") == "neu":   # streng: die Musterloesung besteht, die naheliegende falsche faellt durch
+            if sz.get("satz") in ("neu", "neu2"):   # streng: die Musterloesung besteht, die naheliegende falsche faellt durch
                 assert sz["falsch"] is not None and sz["mensch"] is not None, "falsch/Menschenzeit fehlt"
                 streng = "ablehnen" not in sz["welt"]
                 w = neue_welt(sz, True); w.stoer = None
@@ -282,6 +283,8 @@ def selbsttest():
     assert not hat_blatt(); w("hotkey", keys=["cmd", "s"]); assert not hat_blatt(); time.sleep(.25); assert hat_blatt()
     assert W.zeichne()[:4] == b"\x89PNG" and len(W.Welt("mail", fuelle=320, lesen=0)("get_window_state", pid=W.PID["mail"])["structuredContent"]["elements"]) > 320
     assert (teil("mail-oeffnen"), teil("probe-5")) == ("ueb", "pruef"), "Aufteilung hat sich geaendert"
+    n2 = waehle(ALLE, "neu2", None)
+    assert len(n2) == 30 and waehle(ALLE, "neu2", "pruef") == n2 and not waehle(ALLE, "neu2", "ueb") and not any(s in n2 for t in (None, "ueb", "pruef") for s in waehle(ALLE, None, t)), "neu2 sickert in andere Mengen"
     w = W.Welt("teams", lesen=0, aktion=0); w.schreibe(next(n for n in w.baum()[2] if n.get("fid") == "nachricht"), "a\nb", ersetzen=True)
     assert w.z["chatfeld"]["text"] == "a\nb" and not w.z["ev"], "set_value drueckt Enter"
     w = W.Welt("finder", lesen=0, aktion=0); spiele(w, "k:Bericht.docx; s:return"); w("type_text", text="a\nb\nc")
@@ -337,6 +340,12 @@ def teil(kennung):
     return "pruef" if int(hashlib.sha1(kennung.encode()).hexdigest(), 16) % 4 == 0 else "ueb"
 
 
+def waehle(wahl, satz, t):
+    """neu2 ist eine eigene Pruefmenge: ohne --satz neu2 nie dabei, mit ihm ganz (--teil ueb: nichts)."""
+    if satz == "neu2": return [s for s in wahl if s.get("satz") == "neu2" and t != "ueb"]
+    return [s for s in wahl if s.get("satz", "alt") != "neu2" and (not satz or s.get("satz", "alt") == satz) and (not t or teil(s["id"]) == t)]
+
+
 # ---------- Bericht ----------
 def p(werte, q):
     w = sorted(x for x in werte if x is not None)
@@ -390,7 +399,7 @@ def bericht(erg, kopf):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--satz", choices=("alt", "neu"), help="nur die bisherigen oder nur die neuen Szenarien (neu.py)"); a.add_argument("--wiederhole", type=int, default=1)
+    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--satz", choices=("alt", "neu", "neu2"), help="nur die bisherigen, nur neu.py oder nur die unberuehrten aus neu2.py (ohne --satz nie dabei)"); a.add_argument("--wiederhole", type=int, default=1)
     for x in ("--schnell", "--selbsttest", "--parallel", "--taste"): a.add_argument(x, action="store_true")
     a.add_argument("--denken", choices=DENKARTEN, default="kern"); a.add_argument("--vergleich", action="store_true", help="Langaufgaben + 20 gemischte")
     a = a.parse_args()
@@ -400,8 +409,8 @@ if __name__ == "__main__":
     try: urllib.request.urlopen(f"http://{S.HOST}:{S.PORT}/health", timeout=5)
     except OSError: sys.exit("Studio nicht erreichbar (Tunnel 18081).")
     wahl = [s for s in ALLE if not a.nur or re.search(a.nur, s["id"] + " " + s["kat"])] * a.wiederhole
-    if a.teil: wahl = [s for s in wahl if teil(s["id"]) == a.teil]
-    if a.satz: wahl = [s for s in wahl if s.get("satz", "alt") == a.satz]
+    wahl = waehle(wahl, a.satz, a.teil)
+    if a.satz == "neu2": a.teil = "pruef"   # nie im Einzelnen zeigen
     if a.vergleich: wahl = [s for s in wahl if s["kat"] == "komplex" or s["id"] in GEMISCHT]
     if a.taste: wahl = [dict(s, frei=False) for s in wahl]   # Sprechtaste: ohne den Filter "gilt das dem Computer?"
     kern = Path(S.__file__)
