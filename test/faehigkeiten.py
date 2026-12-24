@@ -127,6 +127,10 @@ CH = (x0, y0, 1100, 970)
 rahmen(chrome, *CH); rahmen(te, x0 + 1130, y0, 600, 400); rahmen(fi, x0 + 1130, y0 + 430, 700, 450); time.sleep(1)
 
 aus, gefragt, ANTWORT, HAKEN, LOG, ALARM = [], [], [False], [], [], []
+roh("launch_app", 30, bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", url("?zwei")])   # zweiter Tab per Adresse (eigene Instanz)
+time.sleep(2)
+if front() != vorn0:   # beim Oeffnen kam ein Testfenster nach vorn: erst das vorige Programm zurueckholen, dann die Wache scharf stellen
+    roh("bring_to_front", pid=vorn0); warte(lambda: front() == vorn0, 5)
 
 
 def sammle(d):
@@ -410,9 +414,6 @@ def abbau():
 
 
 try:
-    # zweiter Tab per Adresse (eigene Instanz)
-    roh("launch_app", 30, bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", url("?zwei")])
-    time.sleep(2)
     nur = [int(x) for x in sys.argv[1:]] or range(1, len(AUFGABEN) + 1)
     erg = []
     for i in nur:

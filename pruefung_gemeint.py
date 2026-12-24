@@ -64,3 +64,24 @@ for teil in ("ueb", "pruef"):
         print(f"{name}: Befehle {sum(j)}/{len(j)}, Fehlausloeser {sum(n)}/{len(n)}")
 d = sorted(dauer)
 print(f"\nZeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")
+
+# Frischer, unabhaengiger Satz (test/gemeint_frisch.py): nie am Filter verwendet. Einzelsaetze nur vom ueb-Teil.
+import gemeint_frisch
+dauer = []
+erg = [(klasse, art, teil, satz, ausgeloest(satz, schirm, kontext), bool(kontext)) for klasse, art, teil, satz, schirm, kontext in gemeint_frisch.alle()]
+for teil in ("ueb", "pruef"):
+    print(f"\n=== frisch, Teil {teil} ===")
+    for klasse, name in ZAHL.items():
+        alle = [e for e in erg if e[0] == klasse and e[2] == teil]
+        print(f"{klasse}: {name} {sum(e[4] for e in alle)}/{len(alle)}")
+        for art in dict.fromkeys(e[1] for e in alle):
+            x = [e for e in alle if e[1] == art]
+            print(f"  {art}: {sum(e[4] for e in x)}/{len(x)}")
+            if teil == "ueb" and klasse != "mehrdeutig":
+                for e in x:
+                    if e[4] != (klasse == "befehl"): print(f"      {'uebersehen' if klasse == 'befehl' else 'faelschlich'}: {e[3]!r}" + (" (mit Kontext)" if e[5] else ""))
+    for name, k in (("ohne Jarvis-Kontext", False), ("mit Jarvis-Kontext (<20 s)", True)):
+        j = [e[4] for e in erg if e[0] == "befehl" and e[2] == teil and e[5] == k]; n = [e[4] for e in erg if e[0] == "gespraech" and e[2] == teil and e[5] == k]
+        print(f"{name}: Befehle {sum(j)}/{len(j)}, Fehlausloeser {sum(n)}/{len(n)}")
+d = sorted(dauer)
+print(f"\nfrisch, Zeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")

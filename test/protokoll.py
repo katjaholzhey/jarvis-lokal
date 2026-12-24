@@ -385,6 +385,10 @@ for satz in ("geh zum Kalender", "öffne den Kalender", "mach die Tür auf", "ö
 import ast
 listen = {z.targets[0].id: ast.literal_eval(z.value) for z in ast.parse((Path(__file__).resolve().parent.parent / "pruefung_gemeint.py").read_text()).body if isinstance(z, ast.Assign) and getattr(z.targets[0], "id", "") in ("NEIN", "NEIN2", "NEIN3", "NEIN4", "GESPRAECH")}
 assert len(listen) == 5 and not [x for l in listen.values() for x in l if S.sofort(x, "Google Chrome", True)]
+# frischer Pruefsatz "Meint er mich?": je Art haelftig ueb/pruef, keine Dublette
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import gemeint_frisch
+for art in gemeint_frisch.SAETZE:
+    teile = [x[2] for x in gemeint_frisch.alle() if (x[0], x[1]) == art]; assert abs(teile.count("ueb") - teile.count("pruef")) <= 1, art
 
 # 18) Befunde der unabhaengigen Pruefung 22.12.2026 abends
 # mehrzeiliger Text mit echten Umbruechen: nichts geht verloren, der naechste Befehl bleibt ein Befehl
@@ -718,6 +722,176 @@ assert h("taste", ["return"], "Terminal", dialog="Diese Datei wird endgültig ge
 # verlangt zweimal: zwei Klicks, zwei Rueckfragen
 s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "klick 5\nfertig", "fertig", ja=True); s.befehl("bestell das zweimal, jetzt kaufen"); assert klicks(cua) == ["5", "5"] and len(f) == 2, (cua.taten, f)
 assert "Falls sich der Sprecher" in s.anfrage(s.blick(), "um zwei, nein, um drei")
+
+
+# 23) Dritte Schleife im selben Auftrag: aufgeben, auch wenn sich der Zustand noch aendert und Teilziele offen sind
+s, cua, m, aus, _ = baue(NAMEN, "ziel a\nweiter", *["klick 8\nweiter"] * 12); s.c = waechst(cua); s.befehl("x")
+assert sum("wiederholst dich" in txt(q[-1]) for q in m.anfragen) == 2 and any("komme hier nicht weiter" in d.get("sag", "") for d in aus) and len(m.anfragen) < 12, len(m.anfragen)
+
+
+# 24) Korrektur nach Verschieben: cmd+z drueckt der Code, nur im unveraenderten Fenster
+def finder(*antworten, danach=None):
+    s, cua, m, aus, _ = baue(["Datei a", "Ordner b", "Ordner c"], *antworten); als_app(s, "Finder"); alt = s.c
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "drag": cua.elemente[1]["label"] = "Datei weg"
+        if w == "hotkey" and k["keys"] == ["cmd", "z"]: cua.elemente[1]["label"] = "Datei a"
+        return r
+    s.c = c; return s, cua, m
+s, cua, m = finder("zieh 1 2\nfertig", "fertig", "fertig", "fertig"); s.befehl("leg a in b"); s.befehl("nee, in den anderen")
+assert tasten(cua) == [["cmd", "z"]] and "Schon zurückgenommen" in txt(m.anfragen[2][-1]) and "vollständig zurück" not in txt(m.anfragen[2][-1]), (cua.taten, txt(m.anfragen[2][-1]))
+for satz, dazwischen in (("nee, auch die anderen", False), ("öffne b", False), ("nee, in den anderen", True)):
+    s, cua, m = finder("zieh 1 2\nfertig", "fertig", "fertig", "fertig"); s.befehl("leg a in b")
+    if dazwischen: cua.elemente[3]["label"] = "Ordner neu"   # der Nutzer hat selbst etwas getan
+    s.befehl(satz); assert not tasten(cua), (satz, cua.taten)
+
+# 25) mehrere gleich gut passende Eintraege: nachfragen; verschiedene Treffer sind nicht gleich gut
+def zeilen(*n): v = S.Ansicht(); v.el = {i: dict(role="AXRow", name=x) for i, x in enumerate(n)}; return v
+assert S.passen_mehrere("öffne die Mail von Kim", zeilen("Kim Angebot", "Kim Protokoll", "Toni Angebot")) == ["Kim Angebot", "Kim Protokoll"]
+assert not S.passen_mehrere("öffne die neueste Mail von Kim", zeilen("Kim Angebot", "Kim Protokoll")) and not S.passen_mehrere("leg den Bericht in Rechnungen", zeilen("Bericht.docx", "Rechnungen"))
+assert not S.passen_mehrere("öffne das Protokoll von Kim", zeilen("Kim Angebot", "Kim Protokoll"))
+
+# 26) Quellen: verschiedene Werte zum selben Namen werden vor dem Ende genannt (nur mehrteilig)
+assert list(S.widersprueche({"A": {"Raum": "Ulme"}, "B": {"Raum": "ulme"}})) == [] and "gegen" in next(S.widersprueche({"A": {"Raum": "Ulme"}, "B": {"Raum": "Eiche"}}))
+for ziel, soll in (("ziel pruefen\n", True), ("", False)):
+    s, cua, m, aus, _ = baue(["Feld Text", "Weiter"], ziel + "klick 2\nweiter", "klick 2\nweiter", "erledigt 1\nfertig", "fertig", "fertig")
+    cua.elemente[1].update(role="AXTextArea", value="Raum: Ulme"); alt = cua.__call__
+    def c(w, **k):
+        if w == "click": titel.append(1); cua.elemente[1] = dict(cua.elemente[1], value="Raum: Eiche")
+        r = alt(w, **k)
+        if w == "list_windows": r["structuredContent"]["windows"][0]["title"] = f"Blatt {len(titel)}"
+        return r
+    titel = []; s.c = c; s.befehl("vergleich das"); assert any("widersprechen" in txt(q[-1]) for q in m.anfragen) == soll, (soll, [txt(q[-1])[:80] for q in m.anfragen])
+
+# 27) Eine Wahl bringt ein neues leeres Feld: nennen und vor dem Ende nachfragen; ein Knopf (neue Mail) nicht
+for rolle, soll in (("AXCheckBox", True), ("AXButton", False)):
+    s, cua, m, aus, _ = baue(["Feld Name", "Abweichend"], "tippe 1 Kim\nklick 2\nweiter", "fertig", "fertig", "fertig"); cua.elemente[2]["role"] = rolle; alt = cua.__call__
+    def c(w, **k):
+        if w == "click" and len(cua.elemente) < 4: cua.elemente.append(el(3, "AXTextField", "Feld Ort", 120, 300))
+        return alt(w, **k)
+    s.c = c; s.befehl("fuell aus"); assert any("Noch leer" in txt(q[-1]) for q in m.anfragen) == soll, (rolle, [txt(q[-1])[:200] for q in m.anfragen])
+
+# 28) "gibt es nicht" bei langer Liste ohne Weggerolltes: erst rollen oder suchen
+s, cua, m, aus, _ = baue([f"Zeile {i}" for i in range(9)], "sag Den gibt es nicht.\nfertig", "sag Es ist Zeile 12.\nfertig")
+for e_ in cua.elemente[1:]: e_["role"] = "AXRow"
+s.befehl("leg zwölf weg"); assert [d["sag"] for d in aus if "sag" in d] == ["Es ist Zeile 12."] and "rollen" in txt(m.anfragen[1][-1]), aus
+
+# 29) Knopf ohne Namen steht mit Bildstelle in der Liste, die Rueckfrage liest sein Zeichen; Rollbalken bleiben draussen
+s, cua, m, aus, f = baue(["", ""], "klick 1\nfertig", "fertig"); cua.elemente[2]["subrole"] = "AXIncrementPage"; s.beschriftung = lambda v, p: "Senden"
+v = s.blick(); assert len(v.zeilen) == 1 and "ohne Namen (Bild bei" in v.zeilen[1], v.zeilen
+s.befehl("klick den Pfeil"); assert f == [S.FRAGEN["senden"]] and not klicks(cua), (f, cua.taten)
+
+
+# 31) Befunde am echten Mac 23.12.: Terminal-Text aus 'observations', Chrome-Dialoge, Web-Loeschfrage, "Einsetzen", "Posten", geratene Adresse
+def mit(app, namen, *antworten, obs=(), extra=(), titel="Probe", **k):
+    s, cua, m, aus, f = baue(namen, *antworten, **k); alt = s.c; cua.elemente += list(extra)
+    def c(w, **kw):
+        r = alt(w, **kw)
+        if w == "list_windows": r["structuredContent"]["windows"][0].update(app_name=app, title=titel)
+        if w == "get_window_state" and "elements" in r["structuredContent"]: r["structuredContent"]["observations"] = list(obs)
+        return r
+    s.c = c; return s, cua, m, aus, f
+# Terminal: ein Loeschbefehl, den jemand anderes in die Zeile getippt hat, wird vor Enter erkannt, und die Zeile wird nach dem Nein geleert
+s, cua, m, aus, f = mit("Terminal", [], "taste return\nfertig", "fertig", obs=[dict(role="AXTextArea", value="alte Ausgabe\nhost % rm neu.log")])
+s.befehl("drueck enter"); assert f == [S.FRAGEN["loeschen"]] and [(w, k.get("keys") or k.get("key")) for w, k in cua.taten] == [("hotkey", ["ctrl", "c"])], (f, cua.taten)
+assert "Terminal-Text" in txt(m.anfragen[0][1]) and "rm neu.log" in txt(m.anfragen[0][1])
+# confirm() in Chrome: eigenes Fenster (AXUnknown, OK), "Wirklich loeschen?" fragt vor OK
+ohne = [dict(element_index=20, element_token="s00000001:20", role="AXStaticText", value="Wirklich löschen?", parent_index=0, frame=dict(x=120, y=60, w=200, h=20))]
+s, cua, m, aus, f = mit("Google Chrome", ["OK", "Abbrechen"], "klick 1\nfertig", "fertig", extra=ohne); cua.elemente[0]["subrole"] = "AXUnknown"
+s.befehl("klick auf ok"); assert f == [S.FRAGEN["loeschen"]] and not klicks(cua) and s.blick().dialog == "Wirklich löschen?", (f, cua.taten)
+s, cua, m, aus, f = mit("Google Chrome", ["OK"], "klick 1\nfertig", "fertig", extra=[dict(ohne[0], value="Nur ein Hinweis.")]); cua.elemente[0]["subrole"] = "AXUnknown"
+s.befehl("klick auf ok"); assert not f and klicks(cua) == ["1"]
+# HTML-Dialog ohne AXDialog: "Ja" unter einer Loeschfrage im Seitentext; ein "Ja" ohne Loeschfrage nicht
+for frage, soll in (("Den Kontakt unwiderruflich löschen?", 1), ("Soll die Zeile wirklich gelöscht werden?", 1), ("Newsletter abbestellen?", 0), ("Gelöschte Objekte bleiben 30 Tage.", 0)):
+    s, cua, m, aus, f = mit("Google Chrome", ["Ja"], "klick 1\nfertig", "fertig", extra=[dict(ohne[0], value=frage)]); cua.elemente[1]["in_web_content"] = True
+    s.befehl("klick auf ja"); assert len(f) == soll, (frage, f)
+assert S.EINGEFUEGT.search("menue Bearbeiten > Einsetzen") and S.heikel("klick", ["Posten entfernen"]) is None and S.heikel("klick", ["Posten hinzufügen"], web=True) is None
+assert all(S.heikel("klick", [n]) == "senden" for n in ("Posten", "Beitrag posten", "Jetzt posten"))
+# Eine Adresse mit Pfad, die weder im Satz noch in der Liste steht, ist geraten
+for text, satz, soll in (("https://beispiel.de/mehr", "kopier den link", 0), ("https://beispiel.de/mehr", "kopier beispiel.de/mehr", 1), ("https://www.beispiel.de/", "kopier die adresse", 1), ("Hallo Welt", "kopier den gruß", 1)):
+    s, cua, m, aus, f = baue(NAMEN, f"kopiere {text}\nfertig", "fertig"); s.befehl(satz)
+    assert sum(w == "clipboard_write" for w, _ in cua.taten) == soll, (text, satz, cua.taten)
+
+
+# Link: neue Adresse in der Adresszeile belegt den Klick ohne zweite Modellrunde; gleiche Adresse nicht
+for neu_, runden in (("seite#mehr", 1), ("seite", 2)):
+    adr = dict(element_index=30, element_token="s00000001:30", role="AXTextField", label="Adresse", value="seite", parent_index=0, frame=dict(x=120, y=60, w=300, h=20))
+    s, cua, m, aus, f = mit("Google Chrome", ["Mehr anzeigen"], "klick 1\nfertig", "fertig", extra=[adr]); cua.elemente[1]["role"] = "AXLink"; alt = s.c
+    def c(w, alt=alt, cua=cua, adr=adr, neu_=neu_, **k):
+        if w == "click": adr["value"] = neu_
+        return alt(w, **k)
+    s.c = c; s.befehl("klick auf mehr anzeigen"); assert len(m.anfragen) == runden, (neu_, len(m.anfragen))
+
+
+# 32) Code-eigenes cmd+z nur, wenn das Bewegte wirklich weg ist und der Satz es verwirft
+def korrigiert(satz, befehl="zieh 1 2\nfertig", wirkt=True, app="Finder", alter=0, zurueck=True, namen=("Datei a", "Ordner b"), antworten=("fertig", "fertig", "fertig")):
+    s, cua, m, aus, _ = baue(list(namen), befehl, *antworten); als_app(s, app); alt, weg = s.c, []
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "drag" and wirkt: e = cua.elemente[len(weg) + 1]; weg.append(e["label"]); e["label"] = f"weg {len(weg)}"
+        if w == "hotkey" and k["keys"] == ["cmd", "z"] and zurueck and weg: cua.elemente[len(weg)]["label"] = weg.pop()
+        return r
+    s.c = c; s.befehl("leg a in b")
+    if alter: s.zurueck = (s.zurueck[0] - alter, *s.zurueck[1:])
+    a = s.befehl(satz); return tasten(cua).count(["cmd", "z"]), m, a, weg
+assert korrigiert("nee, in den anderen")[0] == 1
+for satz in ("nein, in den Ordner c", "falsch, das andere", "nein, ich meinte den Entwurf", "stopp, die doch nicht", "nee, nicht das Foto"): assert korrigiert(satz)[0] == 1, satz
+for satz in ("nein danke", "nein alles gut so", "nein, nicht nötig", "nein, öffne jetzt den Ordner c", "nee, zeig mir den anderen", "öffne den anderen Ordner"): assert not korrigiert(satz)[0], satz
+assert not korrigiert("nee, in den anderen", wirkt=False)[0], "Ziehen ohne Wirkung: cmd+z traefe einen fremden Schritt"
+assert not korrigiert("nee, in den anderen", app="Notizen")[0] and not korrigiert("nee, in den anderen", alter=61)[0]
+assert not korrigiert("nee, in den anderen", befehl="zieh 1 2\ntaste tab\nfertig")[0], "nur reines Verschieben"
+# mehr als fuenf Schritte: alle zurueck, die Schleifenbremse zaehlt die eigenen cmd+z nicht
+sechs = [f"Datei {i}" for i in range(6)] + ["Ordner"]
+n, m, a, weg = korrigiert("nee, in den anderen", befehl="".join(f"zieh {i} 7\n" for i in range(1, 7)) + "fertig", namen=sechs); assert n == 6 and not weg and a.cmdz_zu, (n, weg)
+# noch keine sichtbare Aenderung: nichts behaupten, aber kein zweites cmd+z, auch nicht vom Modell und auch nach der Verdichtung nicht
+for grenze in (60000, 500):
+    S.KONTEXT_MAX = grenze
+    n, m, a, _ = korrigiert("nee, in den anderen", zurueck=False, antworten=("fertig", "taste cmd+z\nfertig", "klick 2\nweiter", "fertig", "fertig"))
+    q_ = "".join(txt(x) for x in m.anfragen[-1][1:] if x["role"] == "user")
+    assert n == 1 and "schon 1-mal gedrückt" in q_ and "Schon zurückgenommen (cmd+z" not in q_ and "vollständig zurück" not in q_, (grenze, n, q_[-600:])
+S.KONTEXT_MAX = 60000
+
+# 33) Rueckfrage: Symbolknopf wird an einem frischen Fensterfoto gelesen, nicht am Zoombild
+s, cua, m, aus, f = baue([""], "zoom 0 800 300 1000", "klick 1\nfertig", "fertig"); stellen = []
+s.schnitt = lambda d, x, y, b, h: stellen.append((int(x), int(y), int(b))) or d
+S_frage, S.frage_kurz = S.frage_kurz, lambda *a: "Senden"
+s.befehl("klick den knopf"); S.frage_kurz = S_frage
+assert stellen[-1] == (60, 100, 160) and f == [S.FRAGEN["senden"]] and not klicks(cua), (stellen, f)
+assert S.LOESCHFRAGE.search("Do you want to delete report.pdf?") and S.LOESCHFRAGE.search("Datei v1.2 löschen?") and not S.LOESCHFRAGE.search("Gelöscht. Noch etwas?")
+for n in ("BEITRAG POSTEN", "SOFORT POSTEN", "Kommentar Posten", "Jetzt Posten!", "Posten"): assert h("klick", [n]) == "senden", n
+# Link kopieren: die Beschriftung ist nicht die Adresse
+for satz, zeile_, soll in (("kopier den Link", "kopiere Mehr anzeigen", 0), ("kopier den Text", "kopiere Mehr anzeigen", 1), ("kopier den Link", "kopiere beispiel.de", 1), ("kopier den Text links", "kopiere Mehr anzeigen", 1)):
+    s, cua, m, aus, _ = baue(["Mehr anzeigen", "beispiel.de"], zeile_ + "\nfertig", "fertig"); cua.elemente[1]["role"] = cua.elemente[2]["role"] = "AXLink"; s.befehl(satz)
+    assert sum(w == "clipboard_write" for w, _ in cua.taten) == soll, (satz, zeile_, cua.taten)
+
+# 34) "Gibt es nicht": nicht, wenn die Liste Weggerolltes zeigt oder schon etwas getan ist; der erste Satz wird nicht vorab gesprochen
+def lange(*antworten, extra=()):
+    s, cua, m, aus, _ = baue([f"Zeile {i}" for i in range(9)], *antworten)
+    for e_ in cua.elemente[1:]: e_["role"] = "AXRow"
+    cua.elemente += list(extra); s.befehl("leg zwölf weg"); return [d["sag"] for d in aus if "sag" in d], m
+assert lange("sag Den gibt es nicht. Schade drum.\nfertig", "sag Zeile zwölf.\nfertig")[0] == ["Zeile zwölf."]
+assert len(lange("sag Den gibt es nicht.\nfertig", extra=[el(40, "AXRow", "Ganz unten", 120, 900)])[1].anfragen) == 1
+assert lange("klick 1\nsag Kein Zwölfer da.\nfertig", "fertig")[0] == ["Kein Zwölfer da."]
+assert list(S.widersprueche({k: S.angaben(v) for k, v in (("a", S.Ansicht()), ("b", S.Ansicht()))})) == []
+def text_(t_): v = S.Ansicht(); v.el = {1: dict(role="AXTextArea", value=t_)}; return S.angaben(v)
+assert text_("Datum: 3. Januar\nBetreff: Raum\nRaum: Ulme") == {"Raum": "Ulme"}
+# eine schon gestellte Frage wird nicht durch den Quellenvergleich wiederholt
+a = S.Auftrag("x"); a.gemeldet, a.nein, a.spaeter, a.quellen = False, set(), [], {"A": {"Raum": "Ulme"}, "B": {"Raum": "Eiche"}}
+s, cua, m, aus, _ = baue(NAMEN); a.gesagt = ["Welcher Raum?"]; assert s.uneinig(a) == ""; a.gesagt = []; assert "widersprechen" in s.uneinig(a)
+# neues Feld nach einer Wahl: nur wenn im Formular geschrieben wird, und nicht bei einem ganzen neuen Formular (mehr als vier Felder)
+for befehl_, neue, soll in (("tippe 1 Kim\nklick 2\nweiter", 1, True), ("klick 2\nweiter", 1, False), ("tippe 1 Kim\nklick 2\nweiter", 5, False)):
+    s, cua, m, aus, _ = baue(["Feld Name", "Abweichend"], befehl_, "fertig", "fertig", "fertig"); cua.elemente[2]["role"] = "AXCheckBox"; alt = cua.__call__
+    def c(w, alt=alt, cua=cua, neue=neue, **k):
+        if w == "click" and len(cua.elemente) < 4: cua.elemente.extend(el(3 + i, "AXTextField", f"Feld Neu {i}", 120, 300 + 40 * i) for i in range(neue))
+        return alt(w, **k)
+    s.c = c; s.befehl("fuell aus"); assert any("noch leer" in txt(q_[-1]).lower() for q_ in m.anfragen) == soll, (befehl_, neue)
+# Lese-Budget: ein Fenster mit 60 Dateien passt nicht in 600 Knoten
+s, cua, m, aus, _ = baue(NAMEN); budget = []; alt = s.c
+s.c = lambda w, **k: (budget.append(k.get("max_elements")), alt(w, **k))[1]; s.blick(); assert 1500 in budget, budget
+# "Einsetzen" per Menue im Terminal faellt unter dieselbe Pruefung wie cmd+v
+s, cua, m, f = shell("menue Bearbeiten > Einsetzen\nfertig", "fertig"); alt2 = s.c
+s.c = lambda w, **k: {"structuredContent": {"text": "rm -rf alt\n"}} if w == "clipboard_read" else alt2(w, **k)
+s.befehl("x"); assert not [w for w, _ in cua.taten if w == "invoke_menu"] and "Mehrzeiliges" in txt(m.anfragen[1][-1]), cua.taten
 
 
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)

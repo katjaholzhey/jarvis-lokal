@@ -395,7 +395,9 @@ class Zelle(dict):
     """Feld-Sicht auf eine Zelle: angezeigt wird das Ergebnis, geschrieben die Eingabe."""
     def __init__(s, z, a): s.z, s.a = z, a
     def __getitem__(s, k): return zellwert(s.z, s.a)
-    def __setitem__(s, k, v): s.z["zellen"][s.a] = v
+    def __setitem__(s, k, v):
+        if v == "": s.z["zellen"].pop(s.a, None)   # geleert ist wie nie beschrieben
+        else: s.z["zellen"][s.a] = v
     def get(s, k, d=None): return s[k]
 
 
