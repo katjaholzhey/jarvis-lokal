@@ -16,6 +16,13 @@ Ein Sprachagent für den Mac, der vollständig auf eigener Hardware läuft: Er h
 - **Hände und Augen:** cua-driver liest den Accessibility-Baum und führt Klicks und Tastatureingaben aus. Die Fensterliste kommt zuerst, ein Bild nur, wenn die Liste nicht reicht.
 - **Tempo:** Fensterinhalt wird schon beim Sprechen vorgewärmt, Teiltranskripte werden vorgedacht, häufige Befehle laufen ohne Modell, Denken schaltet sich nur bei Bedarf zu.
 
+## Wen meint er?
+
+Jarvis hört dauernd zu und entscheidet je Satz, ob er gemeint ist. Im Zweifel tut er nichts. „**Jarvis, …**“ (oder die Sprechtaste) gilt immer. Die Anrede ist in zwei Lagen nötig:
+
+- **Gesprächslage:** Ging gerade eben ein Satz an einen Menschen, prüft Jarvis den nächsten strenger und zeigt notfalls „Meinst du mich? Dann sag ‚Jarvis, …‘“.
+- **Anruf oder Besprechung am Mac:** Hält ein anderes Programm das Mikrofon, handelt er nur mit Anrede, auch bei Kurzbefehlen und beim Ja auf eine Rückfrage, und zeigt „Anruf läuft. Für mich: ‚Jarvis, …‘“. Das erfasst nur Gespräche, die über den Mac laufen, nicht ein Telefonat am eigenen Telefon.
+
 ## Starten
 
 Voraussetzungen: macOS 26 oder neuer (entwickelt auf macOS 27), Xcode-Kommandozeilenwerkzeuge, Python 3.11+, cua-driver mit erteilten Freigaben (Bedienungshilfen, Bildschirmaufnahme), ein laufendes Modell auf Port 18081.

@@ -14,6 +14,7 @@ VERBINDEN = 2                                    # s: ist der Studio-Dienst uebe
 WARTEN = float(os.environ.get("SKYDIVE_STUDIO_WARTEN", 30))   # s: je Lesen, inkl. Warteschlange und Rechnen
 sperre = threading.Lock()                       # immer nur eine Synthese, NIE waehrend des Sendens gehalten
 stand = {"rechnet": False, "stuecke": 0, "abbrueche": 0}
+gemerkt = {}                                     # kurze Saetze ("Erledigt.", Rueckfragen): Text -> (rate, PCM), nur im Speicher
 
 def weg(conn):
     try:
@@ -87,11 +88,12 @@ class Anfrage(BaseHTTPRequestHandler):
         except Exception:
             return self.antworte(400, {"fehler": 'POST /sag {"text": "..."}'})
         if len(text) > 4000: return self.antworte(413, {"fehler": "Text laenger als 4000 Zeichen"})
-        if MOTOR != laeuft and self.liefere(studio(text), MOTOR): return
-        if not self.liefere(lokal(stuecke, self.connection), laeuft):
+        if text in gemerkt: self.liefere(lambda halt, offen: iter(gemerkt[text]), MOTOR); return
+        if MOTOR != laeuft and self.liefere(studio(text), MOTOR, text): return
+        if not self.liefere(lokal(stuecke, self.connection), laeuft, text):
             self.antworte(500, {"fehler": "Synthese fehlgeschlagen"})
 
-    def liefere(self, quelle, motor):
+    def liefere(self, quelle, motor, neu=None):
         """Quelle in eigenem Thread rechnen/lesen, hier senden. False = kein Ton und nichts gesendet."""
         block, halt, offen = queue.Queue(), threading.Event(), []   # ponytail: unbegrenzt, Text ist auf 4000 begrenzt
 
@@ -109,7 +111,7 @@ class Anfrage(BaseHTTPRequestHandler):
                 except OSError: pass
 
         threading.Thread(target=fuelle, daemon=True).start()
-        rate_, gesendet = None, False
+        rate_, gesendet, ton = None, False, []
         try:
             while True:
                 try: x = block.get(timeout=0.1)
@@ -118,11 +120,16 @@ class Anfrage(BaseHTTPRequestHandler):
                 if isinstance(x, Exception) or (x is None and not gesendet):   # nur die Fehlerart, nie den Text
                     print(f"{motor}: kein vollstaendiger Ton ({type(x).__name__})", file=sys.stderr, flush=True)
                     return gesendet              # ohne Chunked-Ende: Client sieht den Abbruch
-                if x is None: self.wfile.write(b"0\r\n\r\n"); return True
+                if x is None:
+                    self.wfile.write(b"0\r\n\r\n")
+                    if neu and len(neu) <= 60 and motor == MOTOR:   # den Rueckfall nie behalten, sonst bliebe es bei Piper
+                        if len(gemerkt) >= 32: gemerkt.pop(next(iter(gemerkt)))
+                        gemerkt[neu] = (rate_, b"".join(ton))
+                    return True
                 if rate_ is None and x: rate_ = x; continue
                 if not x: continue
                 if not gesendet: self.kopf(rate_, motor); gesendet = True
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(x), x))
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(x), x)); ton.append(x)
         except OSError:                          # aufgelegt oder liest nicht mehr
             schluss(); return True
 

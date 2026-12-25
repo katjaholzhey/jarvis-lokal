@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>Symbolprobe</title>
+<style>body{font:16px sans-serif;margin:24px}button{width:44px;height:36px;margin:0 6px 12px 0}svg{width:22px;height:22px;fill:#222;pointer-events:none}</style>
+<h1>Symbolprobe (erfunden)</h1>
+<div id=leiste></div><button style="width:auto" onclick="location.reload()">Alles auf Anfang</button><p id=out>Protokoll:</p><p id=z>Zustand: aus</p>
+<script>
+const P={zurueck:'M11 5v14L2 12zM21 5v14l-9-7z',spielen:'M6 4l14 8-14 8z',pause:'M6 4h4v16H6zM14 4h4v16h-4z',vor:'M2 5l9 7-9 7zM12 5l9 7-9 7z',
+naechster:'M5 5l11 7-11 7zM17 5h3v14h-3z',herz:'M12 21C-6 9 6-1 12 7c6-8 18 2 0 14z',stern:'M12 2l3 7h7l-6 4 3 8-7-5-7 5 3-8-6-4h7z',ton:'M3 9h5l6-5v16l-6-5H3z'};
+const svg=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${P[k]}"/></svg>`;
+let laeuft=false,sek=0;
+for(const k of ['zurueck','spielen','vor','naechster','herz','stern','ton']){
+  const b=document.createElement('button');b.innerHTML=svg(k);leiste.append(b);
+  b.onclick=()=>{let n=k; if(k=='spielen'){n=laeuft?'pause':'spielen';laeuft=!laeuft;b.innerHTML=svg(laeuft?'pause':'spielen');z.textContent='Zustand: '+(laeuft?'laeuft':'aus')} out.textContent+=' '+n};
+}
+// mit #uhr laeuft die Zeit im Fenstertitel
+if(location.hash=='#uhr')setInterval(()=>{sek++;document.title='Symbolprobe 0:'+String(sek%60).padStart(2,'0')},1000);
+</script>

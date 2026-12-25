@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline, ohne Studio und ohne Bildschirm: Zeilenparser, Koordinaten, Rueckfrage, Abbruch, Korrektur, Verbindung schliessen. python3 test/protokoll.py"""
-import base64, socket, sys, threading, time
+import base64, contextlib, io, socket, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import skydive as S
@@ -961,7 +961,7 @@ assert S.seitensuche("Such auf der Seite nach Kirsche.", "Google Chrome") == ["t
 assert S.seitensuche("such mal auf dieser Seite nach dem Wort Rechnung Muster", "Safari")[2] == "schreib Rechnung Muster"
 assert not any(S.seitensuche(x, "Google Chrome") for x in ("such auf der Seite nach dem Angebot von gestern", "such auf der Seite nach Kirsche und klick sie an", "such im Internet nach Kirsche")) and not S.seitensuche("Such auf der Seite nach Kirsche", "Finder")
 s, cua, m, aus, _ = baue(NAMEN, "fertig"); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche")
-assert [w for w, _ in cua.taten] == ["hotkey"] and "Suchleiste" in txt(m.anfragen[0][-1]), "ohne Suchleiste weder cmd+a noch Text"
+assert [w for w, _ in cua.taten] == ["hotkey", "invoke_menu", "invoke_menu"] and "Suchleiste" in txt(m.anfragen[0][-1]), "ohne Suchleiste weder cmd+a noch Text"
 s, cua, m, aus, _ = baue(["Feld Suchen"]); als_app(s, "Google Chrome"); s.befehl("Such auf der Seite nach Kirsche")
 assert not m.anfragen and [w for w, _ in cua.taten] == ["hotkey", "hotkey", "type_text", "press_key"] and cua.taten[2][1]["text"] == "Kirsche", cua.taten
 s, cua, m, aus, _ = baue(["Feld Suchen", "Feld Adress- und Suchleiste", "Feld Name"], "taste cmd+f\nweiter", "klick 1\nweiter", "klick 2\ntippe 1 Birne\ntaste return\nfertig", "fertig"); als_app(s, "Google Chrome"); s.befehl("finde Birne")
@@ -1029,6 +1029,120 @@ s.c = markiert; s.bewege = lambda v, a, dinge: gesehen.extend(e["name"] for e in
 s, cua, m, aus, _ = baue(["Neuer Ordner"], "taste cmd+shift+n\nklick 1\nschreib Ablage\nfertig", "fertig", "fertig"); als_app(s, "Finder"); s.befehl("leg einen Ordner Ablage an")
 assert not klicks(cua) and [k["text"] for w, k in cua.taten if w == "type_text"] == ["Ablage"], cua.taten
 
+# 37) Mehrere Dateien: +shift bleibt, wenn der Befehl alles dazwischen meint; liegt nichts dazwischen, ist es +cmd; sonst haelt der Code einmal an
+def liste(antwort, namen=("Alpha.pdf", "Beta.pdf"), rolle="AXCell", waehle=None, gemeldet=True):
+    s, cua, m, aus, _ = baue(list(namen), antwort, "fertig", "fertig")
+    for e in cua.elemente[1:]: e["role"] = rolle
+    if waehle is not None: s.waehle = waehle
+    alt = s.c   # wie der Finder: der angeklickte erste Eintrag ist danach als ausgewaehlt gemeldet
+    if gemeldet: s.c = lambda w, **k: (w == "click" and not k.get("modifier") and k["element_token"].endswith(":1") and cua.elemente[1].update(selected=True), alt(w, **k))[1]
+    return s, cua
+def mods(cua): return [k.get("modifier") for w, k in cua.taten if w == "click"]
+for satz, soll in (("markier Alpha und Beta", "cmd"), ("leg die drei PDFs um", "cmd"), ("markier alles von Alpha bis Beta", "shift"), ("markier alle Dateien", "shift"), ("nimm die ersten zwei", "shift"), ("verschieb die Rechnungen", "shift")):
+    s, cua = liste("klick 1\nklick 2 +shift\nfertig"); s.befehl(satz); assert mods(cua) == [None, [soll]], (satz, mods(cua))
+for namen, rolle in ((("B2", "B5"), "AXCell"), (("Absatz eins", "Absatz zwei"), "AXButton")):
+    s, cua = liste("klick 1\nklick 2 +shift\nfertig", namen, rolle); s.befehl("markier zwei " + " ".join(namen)); assert mods(cua) == [None, ["shift"]], (namen, mods(cua))
+s, cua = liste("klick 1\nklick 2 +shift\nfertig"); cua.elemente[2]["selected"] = True; s.befehl("markier Alpha und Beta"); assert mods(cua) == [None, ["shift"]], "schon Markiertes wuerde +cmd wieder abwaehlen"
+# Zahlwort oder Ziffer passt zur Laenge, oder alles dazwischen ist genannt: der Bereich ist gemeint (auch die Ungenannte in der Mitte)
+RECHNUNGEN = ("Rechnung-Jan", "Rechnung-Feb", "Rechnung-Mrz", "Notiz")
+for satz, namen in (("lösch die drei Rechnungen", RECHNUNGEN), ("verschieb die 3 PDFs in Ziel", RECHNUNGEN), ("verschieb Alpha, Beta und Gamma", ("Alpha.pdf", "Beta.pdf", "Gamma.pdf"))):
+    s, cua = liste("klick 1\nklick 3 +shift\nfertig", namen); s.befehl(satz); assert mods(cua) == [None, ["shift"]], (satz, mods(cua))
+# sonst einmal anhalten (nichts markieren, nichts ziehen); wiederholt das Modell +shift, war es gewollt
+for satz, namen, n in (("verschieb Alpha, Beta und Gamma", ("Alpha.pdf", "Delta.txt", "Gamma.pdf"), 3), ("markier Rechnung-Jan und die zwei darunter", ("Rechnung-Jan", "b", "c", "d"), 4),
+                       ("verschieb den Bericht ins Archiv", ("Bericht.docx", "Foto.jpg", "Projekte", "Archiv"), 3)):
+    s, cua = liste(f"klick 1\nklick {n} +shift\nzieh {n} 4\nfertig", namen); s.befehl(satz)
+    assert mods(cua) == [None] and not [1 for w, _ in cua.taten if w == "drag"], (satz, cua.taten)
+s, cua, m, aus, _ = baue(["Alpha.pdf", "Delta.txt", "Gamma.pdf"], "klick 1\nklick 3 +shift\nfertig", "klick 3 +shift\nfertig", "fertig")
+for e in cua.elemente[1:]: e["role"] = "AXCell"
+cua.elemente[1]["selected"] = True; s.befehl("markier Alpha und Gamma")
+assert mods(cua) == [None, ["shift"]] and "Delta.txt" in txt(m.anfragen[1][-1]), (mods(cua), txt(m.anfragen[1][-1]))
+s, cua = liste("klick 1\nklick 2 +shift\nfertig", gemeldet=False); s.befehl("markier Alpha und Beta"); assert mods(cua) == [None], "ohne gemeldete Markierung ist unbekannt, was dazwischen liegt"
+# +cmd geht ueber die Bedienungshilfen (kein Klick); gelingt das nicht, bleibt der Klick
+gewaehlt = []
+for geht in (True, False):
+    s, cua = liste("klick 1\nklick 2 +shift\nfertig", waehle=lambda pid, w, p: gewaehlt.append((pid, p)) or geht); s.befehl("markier Alpha und Beta")
+    assert mods(cua) == ([None] if geht else [None, ["cmd"]]) and gewaehlt[-1] == (7, (170, 155)), (geht, cua.taten, gewaehlt)
+s, cua = liste("klick 2 +cmd\nfertig", waehle=lambda *a: True); cua.elemente[2]["in_web_content"] = True; s.befehl("x"); assert mods(cua) == [["cmd"]], "im Web nie ueber die Bedienungshilfen"
+# nach der Abweisung (Seitenleiste) wird nur noch weggelegt, was markiert ist und im Satz steht
+def seitenleiste(satz):
+    s, cua, m, aus, _ = baue(["Programme", "Alpha.txt"], "klick 1\ntaste cmd+delete\nweiter", "klick 2\ntaste cmd+delete\nfertig", "fertig"); als_app(s, "Finder")
+    cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[1]["parent_index"] = 90
+    alt = s.c; s.c = lambda w, **k: (w == "click" and k["element_token"].endswith(":2") and cua.elemente[2].update(selected=True), alt(w, **k))[1]
+    s.befehl(satz); return ["cmd", "delete"] in tasten(cua), m
+for zeile in ("klick 3", "menue Ablage > In den Papierkorb legen", "zieh 2 4"):
+    s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "In den Papierkorb", "Papierkorb"], "klick 1\ntaste cmd+delete\nweiter", f"{zeile}\nfertig", "fertig"); als_app(s, "Finder")
+    cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[1]["parent_index"] = 90; cua.elemente[2]["selected"] = True
+    s.befehl("räum das weg"); assert not [w for w, k in cua.taten if w in ("drag", "invoke_menu") or w == "click" and not k["element_token"].endswith(":1")], (zeile, cua.taten)
+    s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "In den Papierkorb", "Papierkorb"], "klick 1\ntaste cmd+delete\nweiter", f"{zeile}\nfertig", "fertig"); als_app(s, "Finder")
+    cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[1]["parent_index"] = 90; cua.elemente[2]["selected"] = True
+    s.befehl("lösch Alpha"); assert [w for w, k in cua.taten if w in ("drag", "invoke_menu") or w == "click" and not k["element_token"].endswith(":1")], (zeile, cua.taten)
+weg, m = seitenleiste("klick in der Seitenleiste auf Programme und drück Befehl Löschen"); assert not weg and "nicht genannt" in txt(m.anfragen[2][-1]), txt(m.anfragen[-1][-1])
+assert seitenleiste("klick auf Programme und lösch die Datei Alpha")[0]
+# gemerkter Name eines Zeichenknopfs: nach dem eigenen Klick gilt er nur, wenn der Knopf noch gleich aussieht
+for anders in (True, False):
+    s, cua, m, aus, _ = baue(["", ""], "klick 1\nfertig", "fertig"); stand = [b"a"]
+    for e in cua.elemente[1:]: e["label"] = ""
+    s.schnitt = lambda d, *a: stand[0]; s.beschriftung = lambda v, p, f=None: "Abspielen"
+    v = s.blick(); k = S.namenlose(v)[0]; s.zeichen[k], s.zeichen_bild[k] = ["Abspielen", "Stern"], [b"a", b"a"]
+    alt = s.c; s.c = lambda w, **kw: (w == "click" and anders and stand.__setitem__(0, b"b"), alt(w, **kw))[1]
+    s.befehl("x"); ruhe(s); assert (k in s.zeichen) == (not anders) and ("Zeichen: Abspielen" in s.blick().text) == (not anders), (anders, s.zeichen)
+# Zeichenknoepfe einer Webseite werden schon beim Vorwaermen gelesen
+for web, gelesen in ((True, True), (False, False)):
+    s, cua, m, aus, _ = baue(["", ""], "Abspielen\nStern")
+    for e in cua.elemente[1:]: e.update(label="", in_web_content=web)
+    s.schnitt = lambda d, *a: b"a"; s.start(); ruhe(s)
+    assert ("Zeichen: Stern" in s.vorblick[1].text) == gelesen and len(m.anfragen) == gelesen, (web, s.vorblick[1].text)
+# cmd+f ohne Suchleiste: erst der Menuepunkt, dann ohne Modell weiter
+s, cua, m, aus, _ = baue(["Feld Name"]); als_app(s, "Google Chrome"); alt = s.c
+s.c = lambda w, **k: (w == "invoke_menu" and cua.elemente.append(el(60, "AXTextField", "Suchen", 500, 60)), alt(w, **k))[1]; s.befehl("Such auf der Seite nach Kirsche")
+assert not m.anfragen and [w for w, _ in cua.taten] == ["hotkey", "invoke_menu", "hotkey", "type_text", "press_key"], cua.taten
+
+
+# Anruf (ein anderes Programm haelt das Mikrofon): nur "Jarvis, ..." oder Sprechtaste, auch bei Sofortbefehlen und beim Ja
+assert all(map(S.gespraechsprogramm, ("us.zoom.xos", "com.microsoft.teams2", "com.apple.avconferenced", "com.apple.FaceTime", "com.apple.WebKit.GPU")))
+assert not any(map(S.gespraechsprogramm, ("com.apple.CoreSpeech", "com.apple.assistantd", "org.beispiel.jarvis", ""))) and isinstance(S.mikro_nutzer(), list)
+s, cua, m, aus, _ = baue(NAMEN, "computer", "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lambda: ["us.zoom.xos"]
+for x in ("klick bitte auf Kalender", "neuer Tab"):
+    s.eingabe(x); assert warte(lambda: not s.offen) and not cua.taten and s.fremd and aus[-1] == {"ignoriert": True} and "Jarvis" in aus[-2]["status"], aus
+s.wartet = True; s.eingabe("ja"); assert s.wartet and s.antwort.empty(); s.eingabe("Jarvis, ja"); assert not s.wartet and s.antwort.get_nowait() is True
+s.vorblick = (time.time(), s.blick()); n = len(m.anfragen); s.vordenken("und dann klickst du auf Kalender"); assert len(m.anfragen) == n and s.spek is None, "im Anruf nicht vorausdenken"
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lambda: ["us.zoom.xos"]; s.eingabe("Jarvis, zeig den Kalender"); assert warte(lambda: not s.offen) and klicks(cua) == ["8"], (aus, cua.taten)
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.lauscher = lambda: ["us.zoom.xos"]; s.eingabe("zeig den Kalender"); assert warte(lambda: not s.offen) and klicks(cua) == ["8"], "Sprechtaste gilt immer"
+# haengt die Frage, gilt nach der Zeitgrenze der heutige Stand
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lambda: time.sleep(2) or ["us.zoom.xos"]
+t = time.time(); assert s.horch()() == [] and S.LAUSCH_GRENZE <= time.time() - t < .5
+
+# Filter je Satz nur einmal, auch wenn Denker und fertiger Satz gleichzeitig fragen; die Gespraechslage gehoert zum Schluessel
+rufe = []
+def langsam(m, n=0): rufe.append(n); time.sleep(.2); yield "computer" if n == 4 else "a"
+s = S.Skydive(False, cua=object(), strom=langsam, aus=lambda d: None)
+fragen = [threading.Thread(target=s.filter, args=("mach das fenster auf",)) for _ in range(2)]
+for f in fragen: f.start()
+for f in fragen: f.join()
+assert s.filter("mach das fenster auf") is True and rufe == [4], rufe
+s.fremd = time.time(); assert s.filter("mach das fenster auf") is True and sorted(rufe) == [2, 4, 4], rufe
+
+# Runde 9: andere offene Programme stehen in der Liste (nicht im Testfensterbetrieb), "app" allein belegt keinen langen Satz, "sag NAME, ..." wird nicht gesprochen
+def mehrere(w, alt=None, **k):
+    if w == "list_windows" and "pid" not in k: return {"structuredContent": {"windows": [dict(app_name=n, title="x", layer=0, bounds=dict(width=800, height=600)) for n in ("Probe", "Rechner")]}}
+    if w == "launch_app": return {"structuredContent": {"pid": 7}}
+    return alt(w, **k)
+S.app_pfad, app_pfad_alt = lambda n: "/Applications/Rechner.app", S.app_pfad
+for satz, runden in (("hol den Rechner her", 1), ("öffne den Rechner und trag dort die Summe ein", 2)):
+    s, cua, m, aus, _ = baue(NAMEN, "app Rechner\nfertig", "fertig"); s.c = lambda w, alt=cua, **k: mehrere(w, alt, **k); s.befehl(satz)
+    assert len(m.anfragen) == runden and "Andere offene Programme (app NAME): Rechner\n" in txt(m.anfragen[0][1]), (satz, len(m.anfragen), txt(m.anfragen[0][1]))
+S.app_pfad = app_pfad_alt
+for satz, gesagt in (("Sag Gustav, dass die Kiste da ist", []), ("Und was schreibt Gustav", ["Gustav, die Kiste ist da."]), ("Sag Gustav für morgen", ["Gustav, die Kiste ist da."])):
+    s, cua, m, aus, _ = baue(NAMEN, "sag Gustav, die Kiste ist da.\nfertig", "klick 8\nfertig", "fertig"); s.befehl(satz)
+    assert [d["sag"] for d in aus if "sag" in d] == gesagt and (klicks(cua) == ["8"]) is not gesagt, (satz, aus)
+
+for satz, name in (("Sag Gustav Bescheid, dass ich komme", "Gustav"), ("Sag Gustav dass ich komme", "Gustav"), ("Richte Gustav aus, er soll warten", "Gustav"), ("Sag Gustav, ich komme später", "Gustav"),
+                   ("Sag Termine für morgen", None), ("Sag Summe", None), ("Sag Uhrzeit", None), ("sag mir, dass es klappt", None)):
+    an = S.ANDERE.match(satz); assert (an and an[1]) == name, (satz, an and an[1])
+# Belegt der neue Titel den Schritt, liest stabil() den Baum nicht noch einmal
+s, cua, m, aus, _ = baue(NAMEN); alt = s.blick(); lesen = []; roh = s.c
+s.c = lambda w, **k: lesen.append(w) or ({"structuredContent": {"windows": [dict(pid=7, window_id=9, app_name="Probe", title="Neu", layer=0, z_index=1, is_on_screen=True, bounds=dict(x=100, y=50, width=800, height=600))]}} if w == "list_windows" else roh(w, **k))
+neu_ = S.Skydive.stabil(s, alt, lambda n: n.w["title"] == "Neu"); assert neu_.w["title"] == "Neu" and "get_window_state" not in lesen, lesen
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(); zu = threading.Event()
 
@@ -1048,4 +1162,15 @@ S.PORT, S.Strom.name = srv.getsockname()[1], "attrappe"; strom = S.Strom([], 5);
 for t in strom:
     teile.append(t); threading.Timer(.1, strom.abbruch).start()
 assert teile == ["a"] and zu.wait(2), "Verbindung blieb offen"
+# 7) Stimme: ein kurzer Satz wird nur einmal gerechnet (ohne Motor, ohne Ton)
+import urllib.request
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "stimme")); import dienst
+rufe = []
+dienst.MOTOR = dienst.laeuft = "piper"; dienst.rate = 22050; dienst.sprich = lambda t: (rufe.append(t) or b for b in [b"\0\0"])
+web = dienst.ThreadingHTTPServer(("127.0.0.1", 0), dienst.Anfrage); threading.Thread(target=web.serve_forever, daemon=True).start()
+ab = lambda: urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{web.server_port}/sag", b'{"text": "Erledigt."}'), timeout=3).read()
+erst = ab(); time.sleep(.1); assert ab() == erst == b"\0\0" and len(rufe) == 1, rufe
+dienst.MOTOR = "studio-fehlt"; dienst.studio = lambda t: lambda halt, offen: iter(()); dienst.gemerkt.clear(); del rufe[:]   # Rueckfall (laeuft != MOTOR) wird nie behalten
+with contextlib.redirect_stderr(io.StringIO()): assert ab() == ab() and len(rufe) == 2 and not dienst.gemerkt, rufe
+web.shutdown()
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")

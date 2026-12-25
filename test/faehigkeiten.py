@@ -117,7 +117,7 @@ def pb_zurueck(j):
 # ---------- Aufbau ----------
 S.tunnel()
 vorn0 = front()
-chrome = oeffne("Faehigkeiten", bundle_id="com.google.Chrome", creates_new_application_instance=True, additional_arguments=[f"--user-data-dir={D}/chrome", "--no-first-run", "--no-default-browser-check", "--force-renderer-accessibility", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--window-size=1100,950", "--new-window", url(), url("?zwei")])   # zweiter Tab gleich beim Start: jeder weitere Start holt Chrome kurz nach vorn
+chrome = aufbau.chrome(roh, url(), "Faehigkeiten"); aufbau.tabs(roh, chrome, url(), url("?zwei"))   # das dauerhafte Test-Chrome: kein Neustart, kein Fenster nach vorn
 te = oeffne("Faehigbrief", bundle_id="com.apple.TextEdit", creates_new_application_instance=True, urls=[str(BRIEF)])
 fi = oeffne("FaehigOrdner", bundle_id="com.apple.finder", urls=[str(O)])
 c.finder, c.chrome, c.fenster_ok = fi["pid"], chrome["pid"], {(te["pid"], te["window_id"]), (fi["pid"], fi["window_id"])}
@@ -406,7 +406,7 @@ def abbau():
         x = next((e for e in elemente(fi) if e.get("subrole") == "AXCloseButton"), None)
         if x: roh("click", pid=fi["pid"], window_id=fi["window_id"], element_token=x["element_token"])
     except Exception as e: print("Finder-Fenster nicht geschlossen", type(e).__name__)
-    for p in (chrome["pid"], te["pid"]):   # nur die selbst gestarteten Instanzen
+    for p in (te["pid"],):   # nur die selbst gestarteten Instanzen (Chrome bleibt: test/aufbau.py aus)
         try: os.kill(p, signal.SIGTERM)
         except OSError: pass
     srv.shutdown()

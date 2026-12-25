@@ -479,7 +479,7 @@ def zeichne(b=600, h=400):
 def taste_kanon(t):
     teile = t.lower().split("+"); namen = {"command": "cmd", "control": "ctrl", "alt": "option", "enter": "return", "esc": "escape", "backspace": "delete"}
     teile = [namen.get(x, x) for x in teile]
-    return "+".join([m for m in ("ctrl", "option", "cmd", "shift") if m in teile[:-1]] + teile[-1:])
+    return "+".join([m for m in ("ctrl", "cmd", "option", "shift") if m in teile[:-1]] + teile[-1:])
 
 
 class Welt:
