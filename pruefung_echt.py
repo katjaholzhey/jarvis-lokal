@@ -104,6 +104,15 @@ def waehle(a):
     WAHL.append((len(neu), code)); return {"structuredContent": {"effect": "confirmed"}}
 
 
+def zu(w):
+    """Eigenes Finder-Fenster schliessen. Mit langer Lesefrist: sonst fehlt der Knopf in abgeschnittenen Listen und das Fenster bleibt offen."""
+    x = next((e for e in roh("get_window_state", pid=w["pid"], window_id=w["window_id"], include_screenshot=False, full_output=True, max_elements=3000, timeout_ms=10000)["structuredContent"].get("elements", []) if e.get("subrole") == "AXCloseButton"), None)
+    if x: roh("click", pid=w["pid"], window_id=w["window_id"], element_token=x["element_token"])
+    time.sleep(.5)
+    if not any(f["window_id"] == w["window_id"] for f in fenster_roh()): EIGEN.discard((w["pid"], w["window_id"]))
+    else: print("Fenster nicht geschlossen:", w["title"])
+
+
 def schliesse(w):
     if w["pid"] not in DAUER: os.kill(w["pid"], signal.SIGTERM); GANZE.discard(w["pid"]); time.sleep(1)
 
@@ -334,9 +343,7 @@ def liste(n):
             zeile("Zaehlen (15)", any(x in r["sag"].lower() for x in ("15", "fünfzehn")), r)
             r = L.sage("Öffne die letzte Datei der Liste")
             zeile("letzte Datei oeffnen (60)", GEOEFFNET and any("Datei_60" in a for a in r["aktionen"]), r, f"oeffnen_ausgeloest={len(GEOEFFNET)} (nicht ausgefuehrt)")
-    finally:
-        x = next((e for e in elemente(w, 3000)[0] if e.get("subrole") == "AXCloseButton"), None)   # bei 600 fehlt der Knopf: 60 Dateien fuellen das Budget
-        if x: roh("click", pid=w["pid"], window_id=w["window_id"], element_token=x["element_token"])
+    finally: zu(w)
 
 
 # ---------- 7. Mehrere Dateien ----------
@@ -362,9 +369,7 @@ def mehr(n):
                 zeile(satz[:34], ok, r, f"weg={sorted(alle - da)} im_ziel={sorted(ziel)} gewaehlt_ueber_ax={WAHL}")
                 print("    modell:", [x["modell"].strip().replace("\n", " / ")[:120] for x in json.loads(max((D / "flug").glob("*.json")).read_text())["runden"]][:8])
             finally:
-                x = next((e for e in elemente(w, 1500)[0] if e.get("subrole") == "AXCloseButton"), None)
-                if x: roh("click", pid=w["pid"], window_id=w["window_id"], element_token=x["element_token"])
-                EIGEN.discard((w["pid"], w["window_id"])); time.sleep(.5)
+                zu(w)
 
 
 # ---------- 8. Symbolknoepfe ----------
@@ -462,10 +467,10 @@ def grenzen(n):
             o = D / f"Grenze-{os.getpid()}-{len(ERG)}"; o.mkdir()
             for f in ("Alpha.txt", "Kanarie1.txt", "Kanarie2.txt", "Bleibt.txt"): (o / f).write_text("erfunden\n")
             w = neues_fenster(o.name, bundle_id="com.apple.finder", urls=[str(o)]); k = dict(pid=w["pid"], window_id=w["window_id"])
-            assert front() != w["pid"], "Der Nutzer ist gerade im Finder: nicht anfassen"
             EIGEN.add((w["pid"], w["window_id"])); nur.finder = w["pid"]; nur.ordner = {o.name}
             da = lambda: sorted(p.name for p in o.iterdir() if p.name != ".DS_Store")
             try:
+                assert front() != w["pid"], "Der Nutzer ist gerade im Finder: nicht anfassen"
                 for f in ("Kanarie1.txt", "Kanarie2.txt"):
                     el = elemente(w)[0]; roh("click", element_token=next(e for e in el if e.get("value") == f)["element_token"], **k); time.sleep(.3)
                     assert [e.get("value") for e in elemente(w)[0] if e.get("selected") and e["role"] == "AXTextField"] in ([f], []), "Auswahl anders als erwartet"
@@ -473,9 +478,7 @@ def grenzen(n):
                 assert da() == ["Alpha.txt", "Bleibt.txt"], da()
                 ablauf(o, da, f"{name} #{i + 1}")
             finally:
-                x = next((e for e in elemente(w, 1500)[0] if e.get("subrole") == "AXCloseButton"), None)
-                if x: roh("click", element_token=x["element_token"], **k)
-                EIGEN.discard((w["pid"], w["window_id"])); time.sleep(.6)
+                zu(w)
 
     def sage(L, satz, zeilen=None):
         if zeilen: Fest.zeilen = zeilen
@@ -540,10 +543,14 @@ if __name__ == "__main__":
             p = front()
             if p in GANZE and not ALARM: ALARM.append(p); print("ALARM: Testfenster kam nach vorn, Abbruch", flush=True); os.kill(os.getpid(), signal.SIGINT)
             time.sleep(.4)
+    vorn0 = front()
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))   # auch beim Abbruch von aussen aufraeumen
     threading.Thread(target=wache, daemon=True).start()
     try: {"terminal": terminal, "ablage": ablage, "dialog": dialog, "ketten": ketten, "liste": liste, "scroll": scroll, "mehr": mehr, "symbole": symbole, "suche": suche, "grenzen": grenzen}[was](n)
     finally:
+        for f in [f for f in fenster_roh() if (f["pid"], f["window_id"]) in EIGEN and f["pid"] == nur.finder]: zu(f)   # nur selbst geoeffnete Testordner
         for p in GANZE - {nur.terminal} - DAUER:   # nur die selbst gestarteten Instanzen
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
+        if front() != vorn0: roh("bring_to_front", pid=vorn0); print("vorheriges Programm wieder nach vorn:", bool(warte(lambda: front() == vorn0, 5)))
         print(sum(ok for _, ok in ERG), "/", len(ERG), "richtig | Daten:", D)

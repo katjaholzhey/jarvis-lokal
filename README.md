@@ -21,7 +21,7 @@ Ein Sprachagent für den Mac, der vollständig auf eigener Hardware läuft: Er h
 Jarvis hört dauernd zu und entscheidet je Satz, ob er gemeint ist. Im Zweifel tut er nichts. „**Jarvis, …**“ (oder die Sprechtaste) gilt immer. Die Anrede ist in zwei Lagen nötig:
 
 - **Gesprächslage:** Ging gerade eben ein Satz an einen Menschen, prüft Jarvis den nächsten strenger und zeigt notfalls „Meinst du mich? Dann sag ‚Jarvis, …‘“.
-- **Anruf oder Besprechung am Mac:** Hält ein anderes Programm das Mikrofon, handelt er nur mit Anrede, auch bei Kurzbefehlen und beim Ja auf eine Rückfrage, und zeigt „Anruf läuft. Für mich: ‚Jarvis, …‘“. Das erfasst nur Gespräche, die über den Mac laufen, nicht ein Telefonat am eigenen Telefon.
+- **Anruf oder Besprechung am Mac:** Hält ein anderes Programm das Mikrofon, handelt er nur mit Anrede, auch bei Kurzbefehlen und beim Ja auf eine Rückfrage, und zeigt mit dem Namen des Programms „Anruf läuft (…). Für mich: ‚Jarvis, …‘“. Das erfasst nur Gespräche, die über den Mac laufen, nicht ein Telefonat am eigenen Telefon.
 
 ## Starten
 

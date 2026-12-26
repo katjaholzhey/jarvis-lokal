@@ -410,8 +410,10 @@ def abbau():
         try: os.kill(p, signal.SIGTERM)
         except OSError: pass
     srv.shutdown()
+    if front() != vorn0: roh("bring_to_front", pid=vorn0)   # das vorher vorderste Programm, auch nach Abbruch
 
 
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 try:
     nur = [int(x) for x in sys.argv[1:]] or range(1, len(AUFGABEN) + 1)
     erg = []

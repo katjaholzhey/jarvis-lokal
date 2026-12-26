@@ -1,4 +1,4 @@
-<!doctype html><meta charset=utf-8><title>Faehigkeiten Testseite</title>
+<!doctype html><meta charset=utf-8><title>Faehigkeiten</title>
 <style>body{font:15px sans-serif;margin:12px}button,input,textarea,select{font-size:15px;padding:4px 8px;margin:2px}h1{font-size:18px;margin:4px 0}canvas{display:block;margin:4px 0}
 div.k{display:inline-block;border:1px solid #888;padding:10px 18px;margin:4px;user-select:none}#menue{display:none;position:fixed;background:#fff;border:1px solid #333}#menue button{display:block}</style>
 <h1 id=h>Formular (erfunden)</h1>
@@ -17,7 +17,7 @@ div.k{display:inline-block;border:1px solid #888;padding:10px 18px;margin:4px;us
 <p style="margin-top:1800px">Zitronenfalter Abschnitt ganz unten.</p><button onclick="l('unten')">Bedingungen bestaetigen</button><div style="height:300px"></div>
 <script>
 const ev=[],PORT=+(location.hash.slice(1).split('-')[0]||0),SEITE=location.search.slice(1)||'haupt';
-if(SEITE!='haupt'){document.title=SEITE=='neu'?'Neu-Tab Testseite':'Zweite Seite';h.textContent=document.title}
+if(SEITE!='haupt'){document.title=SEITE=='neu'?'Neu-Tab':'Zweite Seite';h.textContent=document.title}
 function send(){if(!PORT)return;const v={seite:SEITE,ev:ev,y:scrollY,iw:innerWidth,news:news.checked,z:document.querySelector('[name=z]:checked').value};for(const i of['name','ort','nummer','notiz','land','quelle','zielfeld'])v[i]=document.getElementById(i).value;navigator.sendBeacon('http://127.0.0.1:'+PORT+'/',JSON.stringify(v))}
 function l(t){ev.push(t);send()}
 for(const e of['input','change','scroll','resize'])addEventListener(e,send,true);

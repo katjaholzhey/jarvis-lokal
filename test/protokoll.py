@@ -193,7 +193,7 @@ assert klicks(cua) == ["1", "9"] and "Danach sagte er „zwei“" in txt(m.anfra
 
 # 8) Feste Basisliste je Fenster, danach nur Aenderungen; Nummern bezeichnen nie zweierlei
 def lagen(m, i): return [x["content"] for x in m.anfragen[i][1:-1]]
-def ruhe(s): s.warm and s.warm.join(2)
+def ruhe(s): s.warm and s.warm.join(2); s.leser and s.leser.join(3)
 
 
 s, cua, m, aus, _ = baue(NAMEN, "fertig", "fertig", "fertig", "klick 2\nfertig", "fertig")
@@ -296,9 +296,54 @@ s.titel = "Probe"; gesehen.clear()
 try: s.cua_tun("hotkey", keys=["cmd", "s"], pid=7, window_id=9); raise AssertionError("Testlauf darf nie nach vorn")
 except RuntimeError: assert len(gesehen) == 1
 
+def wirft(cua, code, mal):
+    alt, rest = cua.__call__, [mal]
+    def c(w, **k):
+        if w == "click" and rest[0]: rest[0] -= 1; return {"isError": True, "structuredContent": {"code": code}}
+        return alt(w, **k)
+    return c
+# Abgeschnittene Liste: einmal mit mehr Zeit nachlesen; bleibt sie unvollstaendig, wird weder gezaehlt noch "der letzte" gewaehlt
+def gekappt(cua, immer):
+    def c(w, **k):
+        r = cua(w, **k)
+        if w == "get_window_state" and "full_output" in k:
+            c.lesen.append((k.get("max_elements"), k.get("timeout_ms")))
+            if immer or "timeout_ms" not in k: r["structuredContent"].update(truncated=True, truncation_reason="timeout")
+        return r
+    c.lesen = []; return c
+s, cua, m, aus, _ = baue(NAMEN); s.c = gekappt(cua, False); v = s.blick(); s.blick()
+assert not v.luecke and s.c.lesen == [(1500, None), (3000, 3000), (3000, 3000)] and "unvollständig" not in v.kopf, s.c.lesen
+for zeile in ("sag Es sind 9 Stück. Mehr nicht.\nfertig", "klick 9\nfertig"):
+    for satz, gesperrt in (("Wie viele Einträge sind das?", True), ("Öffne den letzten Eintrag", True), ("Klick auf Hilfe", False)):
+        s, cua, m, aus, _ = baue(NAMEN, zeile, "fertig"); s.c = gekappt(cua, True)
+        for e_ in cua.elemente[1:]: e_["role"] = "AXRow"
+        s.befehl(satz)
+        sagt = [d["sag"] for d in aus if "sag" in d]
+        assert (sagt == [S.LUECKE] and not klicks(cua) and len(m.anfragen) == 1) == gesperrt, (satz, zeile, sagt, klicks(cua))
+# Nur was aus der Teilliste kaeme, wird gesperrt: nicht der genannte Eintrag, nicht Diktiertes mit "letzte Woche"; beim Zaehlen mit langer Lesefrist
+for satz, zeile in (("Klick auf Hilfe in der letzten Spalte", "klick 9"), ("Schreib ins Feld Name, dass ich letzte Woche krank war", "tippe 2 krank\nsag Erledigt."), ("Schreib, wie viele kommen", "tippe 2 x\nsag Erledigt.")):
+    s, cua, m, aus, _ = baue(NAMEN, zeile + "\nfertig", "fertig"); s.c = gekappt(cua, True)
+    for e_ in cua.elemente[1:]: e_["role"] = "AXRow"
+    cua.elemente[2]["role"] = "AXTextField"; s.befehl(satz)
+    assert cua.taten and not any(d.get("sag") == S.LUECKE for d in aus), (satz, aus)
+s, cua, m, aus, _ = baue(NAMEN, "sag Es sind 9 Stück. Mehr nicht.\nfertig"); s.c = gekappt(cua, True); s.vorblick = (time.time(), s.blick()); s.befehl("Wie viele Einträge sind das?")
+assert [d["sag"] for d in aus if "sag" in d] == [S.LUECKE] and (3000, S.LESEZEIT) in s.c.lesen and s.ganz is False, (aus, s.c.lesen)
+# Bricht der Strom nach einer gelungenen Zeile ab, wird nicht diese Aktion gesperrt
+s, cua, m, aus, _ = baue(NAMEN, "klick 8\n", "klick 8\nfertig", "fertig"); echt = s.strom
+def bricht(n, k=4000, d=0):
+    x = echt(n, k, d)
+    if len(m.anfragen) == 1: x.__class__.grund = "fehler"
+    return x
+s.strom = bricht; s.befehl("x"); assert "gesperrt" not in txt(m.anfragen[1][-1]) and "Verbindung" in txt(m.anfragen[1][-1]), txt(m.anfragen[1][-1])
+# Nach cmd+f geht "tippe N" auf ein anderes Textfeld (das Dokument) an die Einfuegemarke, nicht hinein
+s, cua, m, aus, _ = baue(["Feld Dokument"], "taste cmd+f\ntippe 1 Kirsche\nfertig", "fertig"); cua.elemente[1]["role"] = "AXTextArea"; s.befehl("Such im Dokument nach Kirsche")
+assert [k.get("element_token") for w, k in cua.taten if w == "type_text"] == [None], cua.taten
 # 12) Dialog erschienen: sofort weiter; duennes Fenster: Bedienungshilfen einmal einschalten; Lesefehler wird genannt
 s, cua, m, aus, _ = baue(["Eins"]); geweckt = []; s.weck = geweckt.append; v = s.blick(); s.blick(); assert geweckt == [7] and v.bild and not s.blick(foto=False).bild
 del s.stabil; cua.elemente.append(el(70, "AXSheet", "Blatt", 0, 0)); t = time.time(); assert s.stabil(v).dialog is not None and time.time() - t < .2
+# Warten auf "stabil" bei duenner Liste: mehrmals lesen, aber nur ein Bild vom Ergebnis
+fotos = []; vor_fotos = s.c; s.c = lambda w, **k: (k.get("include_accessibility_tree") is False and fotos.append(1), vor_fotos(w, **k))[1]
+v = s.blick(); del fotos[:]; assert s.stabil(v).bild and len(fotos) == 1, len(fotos)
 zeilen = []; S.log = lambda *a: zeilen.append(" ".join(map(str, a)))
 alt = s.c; s.c = lambda w, **k: {"isError": True, "structuredContent": {"code": "app_unresponsive"}} if w == "get_window_state" and "full_output" in k else alt(w, **k)
 assert "nicht lesbar: app_unresponsive" in s.blick().kopf and "lesen fehlgeschlagen code=app_unresponsive" in zeilen
@@ -501,12 +546,6 @@ s, cua, m, aus, f = baue(NAMEN, "klick 5\nweiter", "fertig", ja=True); s.befehl(
 
 # 20) Zusatztaste vorn; einmaliger Fehler sperrt erst beim zweiten Mal; stiller Schritt; Eintrag ist kein Feld; neuer Dialog; Geschriebenes im Verlauf
 assert S.zerlege("+shift klick 15") == ("klick", "15 +shift") and S.ist_befehl("+cmd klick 3") and not S.ist_befehl("+49 30 1234")
-def wirft(cua, code, mal):
-    alt, rest = cua.__call__, [mal]
-    def c(w, **k):
-        if w == "click" and rest[0]: rest[0] -= 1; return {"isError": True, "structuredContent": {"code": code}}
-        return alt(w, **k)
-    return c
 s, cua, m, aus, _ = baue(NAMEN, "klick 8", "klick 8\nfertig", "fertig"); s.titel = "Probe"; s.c = wirft(cua, "background_unavailable", 1); s.befehl("x")
 assert klicks(cua) == ["8"] and "einmalig" in txt(m.anfragen[1][-1]), (klicks(cua), txt(m.anfragen[1][-1]))
 s, cua, m, aus, _ = baue(NAMEN, "klick 8", "klick 8", "klick 8\nfertig", "fertig"); s.titel = "Probe"; s.c = wirft(cua, "background_unavailable", 2); s.befehl("x")
@@ -1092,6 +1131,28 @@ for web, gelesen in ((True, True), (False, False)):
     for e in cua.elemente[1:]: e.update(label="", in_web_content=web)
     s.schnitt = lambda d, *a: b"a"; s.start(); ruhe(s)
     assert ("Zeichen: Stern" in s.vorblick[1].text) == gelesen and len(m.anfragen) == gelesen, (web, s.vorblick[1].text)
+# Langsames Lesen haelt das Vorwaermen nicht auf; wer so einen Knopf meint, wartet darauf
+s, cua, m, aus, _ = baue(["", ""], "klick 2\nfertig", "klick 2\nfertig", "fertig"); lesen = s.strom; zeichen = Modell("Abspielen\nStern")
+for e in cua.elemente[1:]: e.update(label="", in_web_content=True)
+s.schnitt = lambda d, *a: b"a"; s.strom = lambda n, k=4000, d=0: (time.sleep(.6), zeichen(n, k, d))[1] if k == 200 else lesen(n, k, d)
+t = time.time(); s.start(); s.warm.join(2); assert time.time() - t < .4 and s.leser.is_alive(), time.time() - t
+s.befehl("klick auf den Stern"); assert "Zeichen: Stern" in str(m.anfragen[0]) and len(zeichen.anfragen) == 1 and klicks(cua) == ["2"], (len(m.anfragen), klicks(cua), str(m.anfragen[0])[-300:])
+# Meint der Befehl womoeglich einen Zeichenknopf, wird auf das laufende Lesen gewartet; "klick auf Hilfe" wartet nicht
+for satz, wartet in (("spring zum naechsten Titel", True), ("klick auf Hilfe", False)):
+    s, cua, m, aus, _ = baue(["", "", "Hilfe"], "fertig"); lesen = s.strom; zeichen = Modell("Abspielen\nStern")
+    for e in cua.elemente[1:]: e["in_web_content"] = True
+    for e in cua.elemente[1:3]: e["label"] = ""
+    s.schnitt = lambda d, *a: b"a"; s.strom = lambda n, k=4000, d=0: (time.sleep(.6), zeichen(n, k, d))[1] if k == 200 else lesen(n, k, d)
+    s.start(); s.warm.join(2); t = time.time(); s.befehl(satz)
+    assert (time.time() - t > .4) == wartet and ("Zeichen: Stern" in txt(m.anfragen[0][-1]) or "Zeichen: Stern" in str(m.anfragen[0])) == wartet, (satz, time.time() - t)
+    ruhe(s)
+# Heisst ein Knopf der Browserleiste wie ein Zeichenknopf der Seite, faellt er aus der Liste
+s, cua, m, aus, _ = baue(["", "", "Zurück"]); als_app(s, "Google Chrome")
+for e in cua.elemente[1:3]: e.update(label="", in_web_content=True)
+v = s.blick()
+for name, weg in (("Zurück", True), ("Zurückspulen", False)):
+    s.zeichen[S.namenlose(v)[0]] = [name, "Stern"]; n = s.blick()
+    assert (3 not in n.zeilen and 3 not in n.el) is weg and f"Zeichen: {name}" in n.zeilen[1] and "Zurück" in v.zeilen[3], (name, n.zeilen)
 # cmd+f ohne Suchleiste: erst der Menuepunkt, dann ohne Modell weiter
 s, cua, m, aus, _ = baue(["Feld Name"]); als_app(s, "Google Chrome"); alt = s.c
 s.c = lambda w, **k: (w == "invoke_menu" and cua.elemente.append(el(60, "AXTextField", "Suchen", 500, 60)), alt(w, **k))[1]; s.befehl("Such auf der Seite nach Kirsche")
@@ -1111,6 +1172,19 @@ s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.lauscher = lambd
 # haengt die Frage, gilt nach der Zeitgrenze der heutige Stand
 s, cua, m, aus, _ = baue(NAMEN, "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lambda: time.sleep(2) or ["us.zoom.xos"]
 t = time.time(); assert s.horch()() == [] and S.LAUSCH_GRENZE <= time.time() - t < .5
+# die Statuszeile nennt das Programm; nichts bleibt haengen: scheitert die Frage oder gibt das Programm das Mikrofon frei, wird wieder gehandelt
+assert [S.programmname(b) for b in ("us.zoom.xos", "com.microsoft.teams2", "com.google.Chrome.helper", "com.apple.avconferenced", "com.apple.WebKit.GPU")] == ["Zoom", "Teams2", "Chrome", "FaceTime", "Safari"]
+s, cua, m, aus, _ = baue(NAMEN, "computer", "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lambda: ["org.beispiel.Diktierhelfer"]
+s.eingabe("zeig den Kalender"); assert warte(lambda: not s.offen) and "Diktierhelfer" in aus[-2]["status"] and not cua.taten, aus
+for lausch in (lambda: 1 / 0, lambda: []):
+    s, cua, m, aus, _ = baue(NAMEN, "computer", "klick 8\nfertig", "fertig"); s.frei = True; s.lauscher = lausch
+    s.eingabe("zeig den Kalender"); assert warte(lambda: not s.offen) and klicks(cua) == ["8"], (aus, cua.taten)
+
+# Ein an einen Menschen gerichteter Satz wird durch Wiederholen nicht zum Befehl
+s, cua, m, aus, _ = baue(NAMEN, "mensch", "klick 8\nfertig", "mensch", "klick 8\nfertig"); s.frei = True
+for _ in range(2): s.eingabe("zeig den Kalender"); assert warte(lambda: not s.offen)
+assert not cua.taten and aus[-1] == {"ignoriert": True}, (aus, cua.taten)
+
 
 # Filter je Satz nur einmal, auch wenn Denker und fertiger Satz gleichzeitig fragen; die Gespraechslage gehoert zum Schluessel
 rufe = []
@@ -1143,6 +1217,38 @@ for satz, name in (("Sag Gustav Bescheid, dass ich komme", "Gustav"), ("Sag Gust
 s, cua, m, aus, _ = baue(NAMEN); alt = s.blick(); lesen = []; roh = s.c
 s.c = lambda w, **k: lesen.append(w) or ({"structuredContent": {"windows": [dict(pid=7, window_id=9, app_name="Probe", title="Neu", layer=0, z_index=1, is_on_screen=True, bounds=dict(x=100, y=50, width=800, height=600))]}} if w == "list_windows" else roh(w, **k))
 neu_ = S.Skydive.stabil(s, alt, lambda n: n.w["title"] == "Neu"); assert neu_.w["title"] == "Neu" and "get_window_state" not in lesen, lesen
+# Runde 10: mehrteilige Saetze zu Ende bringen
+# Offenes Teilziel: keine Erfolgsmeldung
+s, cua, m, aus, _ = baue(NAMEN, "ziel Kalender\nziel Hilfe\nklick 8\nerledigt 1\nsag Alles wurde eingetragen.\nfertig", "fertig", "fertig", "fertig"); s.befehl("Kalender und dann Hilfe öffnen")
+gesagt = [d["sag"] for d in aus if "sag" in d]
+assert any("Offen: Hilfe" in x for x in gesagt) and not any("eingetragen" in x for x in gesagt), gesagt
+# Erfundene Zahl: einmal anhalten (auch nach merke); gelesene, gezaehlte, errechnete und diktierte Zahlen gehen durch
+assert S.fremde_zahlen("37 Euro um 18 Uhr", "Preis 37,00 € | 18:00") == [] and S.fremde_zahlen("42 Euro", "37 Euro") == ["42"] and S.fremde_zahlen("1.234 und 5 Stück", "1234") == []
+for satz, antwort, gehalten in (("trag den Preis ein", "tippe 2 42 Euro", True), ("trag 42 ein", "tippe 2 42", False), ("rechne das aus", "tippe 2 42", False), ("was kostet das", "sag Das kostet 42 Euro.", True),
+                                ("was kostet das", "sag Das kostet 42 Euro. Mehr steht da nicht.", True),
+                                ("was kostet das", "merke 4711\nsag Es kostet 4711 Euro.", True), ("wie viele Dateien sind das", "sag Es sind 47.", False),
+                                ("was kostet das", "plan 40+2=42\nsag Das kostet 42 Euro.", False)):
+    s, cua, m, aus, _ = baue(NAMEN, antwort + "\nfertig", "fertig", "fertig"); s.befehl(satz)
+    assert any("steht in keinem Fenster" in txt(a[-1]) for a in m.anfragen) is gehalten, (satz, antwort)
+    if gehalten: assert not any(w == "type_text" for w, _ in cua.taten) and not [d for d in aus if "42" in str(d.get("sag")) or "4711" in str(d.get("sag"))], (cua.taten, aus)
+s, cua, m, aus, _ = baue(NAMEN, "zwischenablage", "tippe 2 42 Euro\nfertig", "fertig"); s.befehl("fueg den Preis ein")
+assert not any("steht in keinem Fenster" in txt(a[-1]) for a in m.anfragen) and any(w == "type_text" for w, _ in cua.taten), cua.taten
+# Tabellenzelle: Zeilen- und Spaltenueberschrift hinter der Zelle
+v = S.Ansicht(); v.el = {i: dict(name=n, value=w, role="AXTextField") for i, (n, w) in enumerate((("A1", "Posten"), ("C1", "Stand"), ("A3", "Kordel"), ("C3", "")))}
+v.zeilen = {i: f'{i} Feld "{e["name"]}"' for i, e in v.el.items()}; S.zellkoepfe(v)
+assert v.zeilen[3] == '3 Feld "C3" (Zeile Kordel, Spalte Stand)' and v.zeilen[0] == '0 Feld "A1"', v.zeilen
+# Offen ist ein anderes Gespraech als das genannte
+v = S.Ansicht(); v.w = {"title": "Werkstatt | Microsoft Teams"}; v.el = {1: dict(role="AXCell", name="Werkstatt"), 2: dict(role="AXCell", name="Ottilie Probe")}
+assert S.anderes_gespraech("schreib Ottilie, dass es klappt", v)[:2] == (2, "Ottilie Probe") and not S.anderes_gespraech("schreib in die Werkstatt, dass Ottilie kommt", v) and not S.anderes_gespraech("schreib, dass es klappt", v)
+for ziel_, gehalten in ((2, False), (1, True)):
+    s, cua, m, aus, _ = baue(["Feld Nachricht", "Feld Suchen", "Werkstatt", "Ottilie Probe"], f"tippe {ziel_} Ottilie", "fertig", "fertig"); als_app(s, "Microsoft Teams"); alt_ = s.c
+    cua.elemente[3]["role"] = cua.elemente[4]["role"] = "AXCell"
+    s.c = lambda w, **k: ({"structuredContent": {"windows": [dict(pid=7, window_id=9, app_name="Microsoft Teams", title="Werkstatt", layer=0, z_index=1, is_on_screen=True, bounds=dict(x=100, y=50, width=800, height=600))]}} if w == "list_windows" else alt_(w, **k))
+    s.befehl("schreib Ottilie, dass es klappt")
+    assert any("Nichts getippt: Offen ist" in txt(a[-1]) for a in m.anfragen) is gehalten, (ziel_, [txt(a[-1])[:200] for a in m.anfragen])
+# "Alt Unterstrich vor den Namen" ist ein Praefix, keine Alt-Taste
+assert S.adressen("vorne Alt Unterstrich vor den Namen") == "vorne Alt_ vor den Namen"
+for satz in ("Schreib Unterstrich davor", "Setz Unterstrich vor alle Namen", "Bitte Unterstrich vor den Namen"): assert S.adressen(satz) == satz, satz
 # 6) abbruch() schliesst die HTTP-Verbindung wirklich (echter Server auf 127.0.0.1)
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(); zu = threading.Event()
 

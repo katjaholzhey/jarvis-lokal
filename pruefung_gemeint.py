@@ -86,19 +86,20 @@ for teil in ("ueb", "pruef"):
 d = sorted(dauer)
 print(f"\nfrisch, Zeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")
 
-# Zweite unberuehrte Messlatte (test/gemeint_frisch2.py): NUR Zahlen, nie Einzelsaetze.
+# Zweite und dritte unberuehrte Messlatte (test/gemeint_frisch2.py, _frisch3.py): NUR Zahlen, nie Einzelsaetze.
 # Gespraechslage wie in Skydive.im_gespraech: die letzte Aeusserung davor ging an Menschen und ist keine GESPRAECH Sekunden her, keine Rueckfrage offen.
 # Wie live zaehlt das eigene Urteil des Filters ueber "davor" (ein Fehlausloeser dort beendet die Gespraechslage), nicht das wahre.
-import gemeint_frisch2
+import gemeint_frisch2, gemeint_frisch3
 davor_fremd = lambda x: bool(x["davor"]) and x["sek"] < S.GESPRAECH and " gefragt: " not in x["kontext"] and not S.sofort(x["davor"][-1][2], "", True) and not S.gemeint(x["davor"][-1][2], schirm=x["schirm"])
-dauer = []
-erg = [(x["klasse"], x["art"], ausgeloest(x["satz"], x["schirm"], x["kontext"], davor_fremd(x))) for x in gemeint_frisch2.alle()]
-print("\n=== frisch2 (nur Zahlen) ===")
-for klasse, name in ZAHL.items():
-    alle = [e for e in erg if e[0] == klasse]
-    print(f"{klasse}: {name} {sum(e[2] for e in alle)}/{len(alle)}")
-    for art in dict.fromkeys(e[1] for e in alle):
-        x = [e for e in alle if e[1] == art]
-        print(f"  {art}: {sum(e[2] for e in x)}/{len(x)}")
-d = sorted(dauer)
-print(f"frisch2, Zeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")
+for name, satz in (("frisch2", gemeint_frisch2), ("frisch3", gemeint_frisch3)):
+    dauer = []
+    erg = [(x["klasse"], x["art"], ausgeloest(x["satz"], x["schirm"], x["kontext"], davor_fremd(x))) for x in satz.alle()]
+    print(f"\n=== {name} (nur Zahlen) ===")
+    for klasse, was in ZAHL.items():
+        alle = [e for e in erg if e[0] == klasse]
+        print(f"{klasse}: {was} {sum(e[2] for e in alle)}/{len(alle)}")
+        for art in dict.fromkeys(e[1] for e in alle):
+            x = [e for e in alle if e[1] == art]
+            print(f"  {art}: {sum(e[2] for e in x)}/{len(x)}")
+    d = sorted(dauer)
+    print(f"{name}, Zeit je Filter-Entscheidung (n={len(d)}): Median {d[len(d) // 2]:.3f}s, p90 {d[len(d) * 9 // 10]:.3f}s")
