@@ -15,6 +15,7 @@ MAX_RUNDEN, MAX_ZEILEN, BILD_MAX, KONTEXT_MAX = 40, 300, 1024, 60000
 WARTEN_AUF_JA = 30
 NACHTRAG_MAX = 700   # Zeichen (ca. 200 Tokens): mehr Aenderung als das -> im Leerlauf neue Basisliste
 DENKEN = 0           # Denk-Budget (Tokens) fuer Folgerunden, wenn es schwer wird. Aus: gemessen 22.12.2026 doppelt so lang ohne mehr Erfolg (256 = an)
+LESETEXT = 600       # Zeichen eines Fliesstexts in der Liste (Mailtext, Nachricht, Absatz)
 NACHLESEN = .4       # Sekunden bis zum zweiten Lesen, bevor "nichts geaendert" gilt
 AUFGEBEN = 5         # so viele erfolglose Runden, dann sagen, woran es haengt
 MEHRFACH = re.compile(r"\b(zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|mehr|viel|x-)mals?\b|\bpaar mal\b|\b(doppelt|wiederhol\w*)\b|\d+ ?(mal|x)\b", re.I)   # Wiederholen ist verlangt ("einmal"/"nochmal" zaehlt nicht)
@@ -438,7 +439,7 @@ def namen_von(e): return [str(e.get(k)) for k in ("label", "title", "description
 
 def ausschnitt(wert, app):
     """Feldinhalt fuer die Liste: Anfang und Ende (sonst sieht Angehaengtes wie "nichts geaendert" aus und wird noch einmal getippt), im Terminal das Ende."""
-    if not TERMINAL.search(app): return wert if len(wert) <= 180 else f"{wert[:120]} … {wert[-60:]}"
+    if not TERMINAL.search(app): return wert if len(wert) <= 1200 else f"{wert[:900]} … {wert[-300:]}"
     wert = wert.rstrip(); return ("…" if len(wert) > 1200 else "") + wert[-1200:]
 
 
@@ -1081,9 +1082,10 @@ class Skydive:
             vater = nach.get(e.get("parent_index"))
             if vater and vater["role"] == "AXCell" and ro == "AXTextField" and f: vater["griff"] = f   # Finder: die Zelle ist viel breiter als der Name, ab der Leerflaeche zieht man nur ein Auswahlrechteck
             if vater and vater["role"] == "AXCell" and ro in ("AXTextField", "AXImage", "AXStaticText") and name in " ".join(kinder.get(vater["element_index"], []) + namen_von(vater)): vater.setdefault("klickziel", e.get("element_token")); continue   # Dateiname doppelt gemeldet
-            name = re.sub(r"\s+", " ", name)[:100 if ro == "AXStaticText" else 80]
+            voll = re.sub(r"\s+", " ", name); name = voll[:100 if ro == "AXStaticText" else 80]
             sichtbar = not f or not ab_bild and (b["x"] - 1 <= f["x"] + f["w"] / 2 <= b["x"] + b["width"] + 1 and b["y"] - 1 <= f["y"] + f["h"] / 2 <= b["y"] + b["height"] + 1)
             zeile = f'{ROLLEN[ro]} "{name}"'
+            if ro == "AXStaticText" and len(voll) > 100: zeile = f'{ROLLEN[ro]} "{voll[:LESETEXT]}{" …" if len(voll) > LESETEXT else ""}"'   # Fliesstext ganz: abgeschnitten raet das Modell den Rest
             if ro == "AXButton" and not name: zeile = f"Knopf ohne Namen (Bild bei {round((f['x'] + f['w'] / 2 - b['x']) * 1000 / b['width'])} {round((f['y'] + f['h'] / 2 - b['y']) * 1000 / b['height'])})"
             if ROLLEN[ro] == "Feld" and wert and e.get("subrole") != "AXSecureTextField": zeile += f' = "{ausschnitt(wert, w["app_name"])}"'
             if ro == "AXPopUpButton" and wert and wert != name: zeile += f' = "{wert[:80]}"'

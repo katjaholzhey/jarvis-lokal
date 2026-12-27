@@ -712,7 +712,9 @@ for ja, soll in ((False, [["ctrl", "c"]]), (True, ["return"])):
 s, cua, m, aus, f = baue(["Feld Shell"], "taste return\nfertig", "fertig"); cua.elemente[1].update(role="AXTextArea", value="alt\nnutzer % rm x"); als_app(s, "Terminal"); s.befehl("x"); assert f == [S.FRAGEN["loeschen"]] and "return" not in tasten(cua), cua.taten
 s, cua, m, aus, _ = baue(["Feld Shell"], "schreib ls\nrm x\nfertig", "fertig"); als_app(s, "Terminal"); s.befehl("x"); assert not [w for w, _ in cua.taten] and "je Befehl einzeln" in txt(m.anfragen[1][-1]), cua.taten
 assert S.ausschnitt("a" * 2000 + "ENDE\n\n", "Terminal").endswith("ENDE")
-lang_ = S.ausschnitt("ANFANG" + "a" * 500 + "ENDE", "TextEdit"); assert lang_.startswith("ANFANG") and lang_.endswith("ENDE") and len(lang_) < 200
+lang_ = S.ausschnitt("ANFANG" + "a" * 3000 + "ENDE", "TextEdit"); assert lang_.startswith("ANFANG") and lang_.endswith("ENDE") and len(lang_) < 1300
+assert "Ende." in S.ausschnitt("a" * 800 + "Ende.", "TextEdit")   # ein kurzes Dokument steht ganz in der Liste
+s, cua, m, aus, _ = baue([]); cua.elemente.append(dict(element_index=90, role="AXStaticText", value="w" * 400 + " Schluss", parent_index=0, frame=dict(x=10, y=10, w=300, h=20))); z = s.blick(); assert "Schluss" in z.text, z.text   # Mailtext nicht nach 100 Zeichen abschneiden
 # Verlauf nennt, was wohin gezogen wurde; ein verneinender Folgesatz verlangt Zuruecknehmen
 s, cua, m, aus, _ = baue(NAMEN, "zieh 2 8\nfertig", "fertig", "fertig"); s.befehl("leg den Namen in den Kalender"); s.befehl("nee, das andere")
 assert "zieh „Feld Name“ auf „Kalender“" in s.verlauf[0][1] and "zuerst vollständig zurück" in txt(m.anfragen[-1][-1]), s.verlauf
