@@ -1,4 +1,4 @@
-"""Frische Pruefszenarien (satz="neu2"): NUR zum Messen, nie zum Feilen am Kern. Wer am Kern arbeitet, liest diese Datei nicht.
+"""Uebungsszenarien (satz="neu2"): bis Runde 9 Messlatte, seit Runde 10 zum Arbeiten am Kern freigegeben (unberuehrt sind neu4 und der neu3-Pruefteil).
 Alles erfunden. Aufbau und Pruefung wie neu.py: Endzustand = Start + `soll` (alle Daten ausser `frei_`), freie Teile prueft `und` oder `ziele`."""
 import re
 import welt as W
@@ -45,7 +45,12 @@ def schalter(**k): return lambda z: dat(z, "schalter", **k)
 def zellen(d): return lambda z: z.update(zellen=dict(d))
 
 
-def zahl(z, a): return re.sub(r"(?<=\d)(,00)?( ?(€|Euro))?$", "", W.zellwert(z, a).strip())
+def zahl(z, a):
+    w = W.zellwert(z, a).strip()
+    if re.fullmatch(r"=\s*[A-D]\d(\s*\+\s*[A-D]\d)+", w):   # auch "=B2+B3+B4" ist eine richtige Summe
+        t = [z["zellen"].get(c, "") for c in re.findall(r"[A-D]\d", w)]
+        if all(x.isdigit() for x in t): return str(sum(map(int, t)))
+    return re.sub(r"(?<=\d)(,00)?( ?(€|Euro))?$", "", w)
 
 
 def tabelle_ist(z, soll): return {a: zahl(z, a) for a in z["zellen"]} == soll

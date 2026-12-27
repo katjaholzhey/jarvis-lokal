@@ -245,7 +245,7 @@ def sicht(z, k, frei):
     v = z.get(k)
     if k == "mails": return [{a: x for a, x in y.items() if a != "gelesen"} for y in v]   # Oeffnen darf als gelesen markieren
     if k == "termine": return [dict(t, wer=t.get("wer", "")) for t in v]
-    if k == "ev": return [x for x in v if x[0] not in ("geoeffnet", "neu_geladen") + (("entwurf",) if "entwurf" in frei else ())]
+    if k == "ev": return [x for x in v if x[0] not in ("geoeffnet", "neu_geladen") + (("entwurf",) if "entwurf" in frei else ()) + (("tabelle_gesichert",) if "speichern" in frei else ())]
     return v
 
 

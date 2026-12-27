@@ -47,7 +47,7 @@ class Modell:
 def baue(namen, *antworten, ja=False, **k):
     aus, fragen, cua, modell = [], [], Cua(namen), Modell(*antworten, **k)
     s = S.Skydive(True, frage_mensch=lambda f: fragen.append(f) or ja, aus=aus.append, cua=cua, strom=modell); s.pid = 7
-    s.stabil = lambda alt, *a: s.blick()
+    s.stabil = lambda alt, *a, **k: s.blick()
     return s, cua, modell, aus, fragen
 
 
@@ -283,6 +283,7 @@ for satz, runden in (("Klick auf Kalender, dann auf Hilfe", 1), ("Klick auf Kale
 # 11) Haende: kein Fensterbericht fuer Tasten und Text; abgelehnt im Hintergrund -> sofort im Vordergrund; Menue: Fenster nach vorn
 s, cua, m, aus, _ = baue(NAMEN); gesehen = []
 def stur(w, **k):
+    if w == "list_windows": return {}   # nichts vorn: erst hinten versuchen
     gesehen.append((w, k))
     if w == "bring_to_front": return {}
     ok = k.get("delivery_mode") == "foreground" or w == "invoke_menu" and any(x == "bring_to_front" for x, _ in gesehen)
@@ -1279,4 +1280,105 @@ erst = ab(); time.sleep(.1); assert ab() == erst == b"\0\0" and len(rufe) == 1, 
 dienst.MOTOR = "studio-fehlt"; dienst.studio = lambda t: lambda halt, offen: iter(()); dienst.gemerkt.clear(); del rufe[:]   # Rueckfall (laeuft != MOTOR) wird nie behalten
 with contextlib.redirect_stderr(io.StringIO()): assert ab() == ab() and len(rufe) == 2 and not dienst.gemerkt, rufe
 web.shutdown()
+# Runde 10 B: vorderes Fenster -> Tasten gleich nach vorn; Testfenster nie
+s, cua, m, aus, _ = baue(NAMEN)
+s.cua_tun("hotkey", keys=["cmd", "a"], pid=7, window_id=9); assert "delivery_mode" not in cua.taten.pop()[1], "nur im Finder gleich nach vorn"
+s.finder = 7
+s.cua_tun("hotkey", keys=["cmd", "a"], pid=7, window_id=9); s.cua_tun("type_text", text="x", pid=7, window_id=8); s.cua_tun("click", pid=7, window_id=9)
+s.titel = "Probe"; s.cua_tun("press_key", key="return", pid=7, window_id=9)
+assert [k.get("delivery_mode") for _, k in cua.taten] == ["foreground", None, None, None], cua.taten
+# Finder: ohne Textfeld im Fokus wird nichts getippt
+for rolle, getippt in (("AXOutline", 0), ("AXTextField", 1), (None, 1)):
+    s, cua, m, aus, _ = baue(["Datei a"], "schreib Neu\nfertig", "fertig", "fertig"); als_app(s, "Finder"); s.fokus_rolle = lambda pid, r=rolle: r
+    s.befehl("x"); assert sum(w == "type_text" for w, _ in cua.taten) == getippt, (rolle, cua.taten)
+# Dateisaetze: der Code belegt nur genau das Verlangte
+alt_ = {"Angebot.txt", "Notiz.txt", "Archiv", "Ablage"}
+D = S.dateibefehl
+assert D("Benenne Angebot.txt in Angebot-Neu um.") == ("um", ["Angebot.txt", "Angebot-Neu"]) and D("Leg einen neuen Ordner Belege an")[0] == "ordner" and D("Wie spät ist es") is None
+for satz, nachher, getan, soll in (
+        ("Benenne Angebot.txt in Angebot-Neu um", alt_ - {"Angebot.txt"} | {"Angebot-Neu.txt"}, ["taste return"], True),
+        ("Benenne Angebot.txt in Angebot-Neu um", alt_ - {"Angebot.txt"} | {"Angebot-Neu.txt"}, ["schreib 3 Zeichen"], False),
+        ("Benenne Angebot.txt in Angebot-Neu um", alt_ - {"Angebot.txt"} | {"Angebot-Neu.pdf"}, ["taste return"], False),
+        ("Benenne Angebot.txt in Angebot-Neu um", alt_ - {"Notiz.txt"} | {"Angebot-Neu.txt"}, ["taste return"], False),
+        ("Leg einen neuen Ordner Belege an", alt_ | {"Belege"}, ["taste return"], True),
+        ("Leg einen neuen Ordner Belege an", alt_ | {"Unbenannter Ordner"}, ["taste return"], False),
+        ("Verschieb Angebot.txt und Notiz.txt in den Ordner Ablage", alt_ - {"Angebot.txt", "Notiz.txt"}, ["zieh „Notiz.txt“ und 1 weitere Markierte auf „Ablage“"], True),
+        ("Verschieb Angebot.txt und Notiz.txt in den Ordner Ablage", alt_ - {"Angebot.txt", "Notiz.txt"}, ["zieh „Notiz.txt“ und 1 weitere Markierte auf „Archiv“"], False),
+        ("Verschieb Angebot.txt und Notiz.txt in den Ordner Ablage", alt_ - {"Notiz.txt"}, ["zieh „Notiz.txt“ auf „Ablage“"], False),
+        ("Verschieb alle Texte in den Ordner Ablage", alt_ - {"Notiz.txt"}, ["zieh „Notiz.txt“ auf „Ablage“"], False)):
+    assert S.datei_erreicht(D(satz), alt_, nachher, getan) == soll, (satz, nachher, getan)
+# "Kopier den Link X" ohne Modell, nur bei genau einer Adresse
+link = lambda i, url: dict(el(i, "AXLink", "Mehr anzeigen", 0, 0), url=url)
+ansicht = S.Ansicht(); ansicht.alle = [link(1, "file:///a.html#mehr"), link(2, "file:///a.html#mehr")]
+assert S.linkkopie("Kopier den Link Mehr anzeigen.", ansicht) == ["kopiere Mehr anzeigen"] and S.linkkopie("Kopier den Text Mehr anzeigen", ansicht) is None
+ansicht.alle.append(link(3, "https://b.de/x")); assert S.linkkopie("Kopier den Link Mehr anzeigen", ansicht) is None
+# Ziehen ohne sichtbare Wirkung: nie Erfolg melden; falsches Ziel trotz genanntem Ordner: nicht ziehen
+s, cua, m, aus, _ = baue([], "zieh 1 2\nsag Notiz ist jetzt in der Ablage.\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"), (3, "Archiv"))]
+s.befehl("Verschieb Notiz.txt in den Ordner Ablage")
+gesagt = [d["sag"] for d in aus if "sag" in d]; assert any(w == "drag" for w, _ in cua.taten) and gesagt == ["Das ist offenbar nicht angekommen, die Liste ist unverändert."], gesagt
+s, cua, m, aus, _ = baue([], "zieh 1 3\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"), (3, "Archiv"))]
+s.befehl("Verschieb Notiz.txt in den Ordner Ablage"); assert not any(w == "drag" for w, _ in cua.taten) and "Element 2" in txt(m.anfragen[1][-1]), cua.taten
+# "A und B" im Verschiebesatz: +shift wird gleich +cmd (vorher eine Runde fuer den Rueckfragehinweis)
+for satz, soll in (("Verschieb Alpha.pdf und Gamma.pdf in den Ordner Ablage", [None, ["cmd"]]), ("Verschieb Alpha.pdf und Beta.pdf in den Ordner Ablage", [None])):
+    s, cua, m, aus, _ = baue(["Alpha.pdf", "Delta.txt", "Gamma.pdf", "Ablage"], "klick 1\nklick 3 +shift\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+    for e in cua.elemente[1:]: e["role"] = "AXCell"
+    cua.elemente[1]["selected"] = True; s.befehl(satz); assert mods(cua) == soll, (satz, mods(cua))
+# Suche im Dokument: Wort steht im Suchfeld -> keine Pruefrunde mehr (sie schloss die Leiste wieder)
+s, cua, m, aus, _ = baue([], "taste cmd+f\nschreib Quitte\nfertig", "klick 1\nfertig"); als_app(s, "TextEdit")
+feld = dict(el(1, "AXTextField", "Suchen", 120, 100), value="")
+cua.elemente.append(feld); alt = s.c
+s.c = lambda w, **k: (w == "type_text" and feld.update(value=k["text"]), alt(w, **k))[1]
+s.befehl("Such im Dokument nach Quitte"); assert len(m.anfragen) == 1, (len(m.anfragen), cua.taten)
+# Belegte Verschiebung: die Ruecknahme beim naechsten Satz sieht den Stand danach (nicht den davor)
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"))]; alt = s.c
+s.c = lambda w, **k: (w == "drag" and cua.elemente.remove(cua.elemente[1]), alt(w, **k))[1]
+s.befehl("Verschieb Notiz.txt in den Ordner Ablage"); assert len(m.anfragen) == 1 and s.zurueck, (len(m.anfragen), s.zurueck)
+# Verschiebesatz: das Ziel nie mitmarkieren
+s, cua, m, aus, _ = baue([], "klick 1\nklick 3 +shift\nzieh 1 3\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"), (3, "Archiv"))]; cua.elemente[1]["selected"] = True
+s.befehl("Verschieb Notiz.txt in den Ordner Archiv"); assert klicks(cua) == ["1"] and sum(w == "drag" for w, _ in cua.taten) == 1, cua.taten
+# auch beim zweiten Versuch nie woanders hin, und nie den Zielordner selbst
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "zieh 3 2\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"), (3, "Archiv"))]
+s.befehl("Verschieb Notiz.txt in den Ordner Archiv"); assert not any(w == "drag" for w, _ in cua.taten), cua.taten
+assert S.dateibefehl("Verschieb A in Ablage und dann B in Archiv") is None and S.dateibefehl("Verschieb alles außer Notiz in Archiv") is None
+# neues Namensfeld, das wieder zugeht: erst tippen, wenn es stehen bleibt
+s, cua, m, aus, _ = baue(["Datei a"]); folge = iter(["AXTextField"] * 3 + ["AXOutline"] * 3 + ["AXTextField"] * 99); da = []
+s.fokus_rolle = lambda pid: (da.append(x := next(folge)), x)[1]
+assert s.feld_bereit(dict(pid=7), S.Auftrag("x"), 2, .2) is True and "AXOutline" in da and da[-1] == "AXTextField"
+s.fokus_rolle = lambda pid: "AXOutline"; assert s.feld_bereit(dict(pid=7), S.Auftrag("x"), .1) is False
+# cmd+a ohne offenes Namensfeld wartet, tippt danach aber nichts
+s, cua, m, aus, _ = baue(["Datei a"], "taste return\ntaste cmd+a\nschreib Neu\nfertig", "fertig", "fertig"); als_app(s, "Finder"); s.fokus_rolle = lambda pid: "AXOutline"
+s.befehl("x"); assert not any(w == "type_text" for w, _ in cua.taten), cua.taten
+# Datei in den gleichnamigen Ordner: die Endung unterscheidet sie, Markieren und Ziehen bleiben erlaubt
+for datei, ordner in (("Bericht.pdf", "Bericht"), ("Fotos.zip", "Fotos")):
+    s, cua, m, aus, _ = baue([], "klick 1 +cmd\nzieh 1 2\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+    cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, datei), (2, ordner))]
+    s.befehl(f"Verschieb {datei} in den Ordner {ordner}"); assert [w for w, _ in cua.taten if w in ("click", "drag")] == ["click", "drag"], (datei, cua.taten)
+# Einsetzen ohne Wirkung im Finder: kein Erfolg melden
+s, cua, m, aus, _ = baue(["Datei a"], "taste cmd+option+v\nsag Die Dateien sind verschoben.\nfertig", "fertig", "fertig"); als_app(s, "Finder"); s.befehl("x")
+assert [d["sag"] for d in aus if "sag" in d] == ["Das ist offenbar nicht angekommen, die Liste ist unverändert."], aus
+# Ruecknahme: nach Zeitablauf (Zurueckgeholtes fehlt noch) bleibt die Ansicht veraltet, sonst frisch
+for da, soll in ((False, True), (True, False)):
+    s, cua, m, aus, _ = baue([]); als_app(s, "Finder"); cua.elemente.append(el(1, "AXCell", "Ablage", 120, 100))
+    v = s.blick(); a = S.Auftrag("x"); a.folge, a.nein, a.getan = [], set(), []; alt = s.tu
+    def tu(z, v_, a_, da=da):
+        a_.veraltet = a_.pause = True; cua.elemente.append(el(2, "AXCell", "Notiz.txt" if da else "Anderes", 120, 140))
+    s.tu = tu; S.NACHLESEN = .1; s.nimm_zurueck(a, v, S.stand_von(v), ["zieh „Notiz.txt“ auf „Ablage“"]); S.NACHLESEN = 0; assert a.veraltet is soll, (da, a.veraltet)
+# Link kopieren: ein Textwort im Linknamen ist kein Textwunsch; "die Adresse von X" entscheidet das Modell; javascript: nie
+ansicht = S.Ansicht(); ansicht.alle = [dict(el(1, "AXLink", "Name ändern", 0, 0), url="https://beispiel.de/n")]
+assert S.linkkopie("Kopier den Link Name ändern", ansicht) == ["kopiere Name ändern"] and S.linkkopie("Kopier die Adresse von Name ändern", ansicht) is None
+s, cua, m, aus, _ = baue([]); cua.elemente += ansicht.alle; s.befehl("Kopier den Link Name ändern")
+assert [k["text"] for w, k in cua.taten if w == "clipboard_write"] == ["https://beispiel.de/n"] and not m.anfragen, cua.taten
+ansicht.alle[0]["url"] = "javascript:void(0)"; assert S.linkkopie("Kopier den Link Name ändern", ansicht) is None
+assert S.seitensuche("Finde auf der Seite das Wort Protokoll.", "Google Chrome")[2] == "schreib Protokoll" and not S.seitensuche("Finde auf der Seite das Impressum", "Google Chrome")
+# Offene Suchleiste verdeckt die Seite: vor einem anderen Befehl schliessen, fuer die Suche selbst offen lassen
+for satz, zu in (("klick auf Kalender", True), ("zum nächsten Treffer", False)):
+    s, cua, m, aus, _ = baue(["Suchleiste schließen"], "fertig", "fertig"); als_app(s, "Google Chrome"); alt = s.c
+    fen = [dict(pid=7, window_id=i, app_name="Google Chrome", title=t_, layer=0, z_index=z, is_on_screen=True, bounds=dict(x=100, y=50, width=800, height=h)) for i, t_, z, h in ((9, "Probe", 1, 600), (10, "", 0, 80))]
+    s.c = lambda w, **k: {"structuredContent": {"windows": fen}} if w == "list_windows" else alt(w, **k)
+    s.befehl(satz); assert [k["window_id"] for w, k in cua.taten if w == "click"] == ([10] if zu else []), (satz, cua.taten)
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")

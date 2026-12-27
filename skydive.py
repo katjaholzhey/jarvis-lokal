@@ -170,7 +170,7 @@ DATEIAPPS = re.compile(r"Finder|Outlook|^Mail$")   # dort nimmt cmd+z Dateien un
 RUECKWORT = re.compile(r"rückgängig|widerruf|\bundo\b|zurück", re.I)   # ausdruecklich verlangt: dann zaehlt nicht, was Jarvis selbst getan hat
 SCHRITT = re.compile(r"taste (cmd\+(d|v|option\+v|shift\+n)|delete)$|(schreib|tippe|ersetze) |menue (?!.*leeren).*(duplizieren|neuer ordner|einsetzen|einfügen|bewegen|verschieben|löschen|archivieren|komprimieren|alias|umbenennen|papierkorb)", re.I)   # eigene Schritte im Widerrufen-Stapel (Verschieben belegt bewege()); Ansicht wechseln steht nicht darin
 TEXTWUNSCH = re.compile(r"(?<!mit der )(?<!mit dem )\b(text|beschriftung|titel|name|wort)\b", re.I)   # "kopier den Text des Links": nicht die Adresse
-SEITENSUCHE = re.compile(r"\W*(?:bitte )?(?:such|suche|finde) (?:(?:mal|mir|bitte|hier) )*(?:auf (?:der|dieser) seite|im dokument) (?:(?:mal|bitte) )*nach (dem (?:wort|begriff) )?(?!(?:de[rmns]|die|das|ein\w*) )((?:(?!(?:und|dann)\b)[\w.@-]+)(?: (?!(?:und|dann)\b)[\w.@-]+){0,2})\W*", re.I)
+SEITENSUCHE = re.compile(r"\W*(?:bitte )?(?:such|suche|finde) (?:(?:mal|mir|bitte|hier) )*(?:auf (?:der|dieser) seite|im dokument) (?:(?:mal|bitte) )*(?:nach |(?=das wort |den begriff ))((?:dem|das|den) (?:wort|begriff) )?(?!(?:de[rmns]|die|das|ein\w*) )((?:(?!(?:und|dann)\b)[\w.@-]+)(?: (?!(?:und|dann)\b)[\w.@-]+){0,2})\W*", re.I)
 SUCHFELD = re.compile(r"such|search|find", re.I)
 NEUER_ORDNER = re.compile(r"(neuer|unbenannter) ordner|untitled folder", re.I)
 AUSNAHME = re.compile(r"\b(außer|ausser|ohne|bis auf|nicht|nur)\b", re.I)   # dann ist ein mit +shift markierter Bereich verdaechtig
@@ -195,6 +195,13 @@ GANZ = re.compile(r"\bwie ?viele?\b|\bzähl|\b(der|die|das|den|dem|welche[rmns]?
 ANZAHL = re.compile(r"\d|\b(ein[es]?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|\w+zehn|\w+zig)\b", re.I)
 LUECKE = "Ich sehe hier nicht die ganze Liste, darum zähle ich nicht und wähle nichts als Letztes."
 OHNE_BERICHT = {"press_key", "hotkey", "type_text", "scroll", "set_value"}
+TASTENWERKZEUGE, TEXTROLLEN = ("press_key", "hotkey", "type_text"), ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox")
+# Ganze Saetze zu Dateien, deren Ergebnis der Code selbst in der Liste sieht (dann braucht es keine Pruefrunde)
+DATEIBEFEHL = (("ordner", re.compile(r"(?:leg|erstell|mach)\w* (?:mir )?(?:bitte )?(?:einen )?neuen ordner (?:namens |mit (?:dem )?namen )?(.+?)(?: an)?", re.I)),
+               ("um", re.compile(r"(?:benenn|nenn)\w* (?:bitte |mal )?(?:die datei |den ordner |die |den |das )?(.+?) (?:um )?(?:in|zu) (.+?)(?: um)?", re.I)),
+               ("weg", re.compile(r"(?:verschieb|schieb|zieh|leg|pack|bring)\w* (?:bitte |mal )?(.+?) (?:in|nach|auf)(?: den| die| das| dem| der)?(?: ordner| unterordner)? (.+?)(?: rein| hinein| rüber)?", re.I)))
+ZURUECKZIEL = re.compile(r"(?:nein[, ]+)?(?:ich meinte |lieber |sondern )?(?:in |nach )?(?:den |der |die )?(?:ordner )?(.+)", re.I)
+LINKKOPIE = re.compile(r"(?:bitte )?kopier\w* (?:mir )?(?:bitte )?(?:mal )?(?:den link|die (?:link|web|internet)-?adresse|die url)(?: (?:von|zu|zum|zur))?(?: (?:dem|der|den))? (.+?)(?: bitte)?", re.I)
 VORUEBERGEHEND = ("background_unavailable", "target_focus_unconfirmed", "user_busy")   # dabei ist nichts passiert, beim zweiten Mal kann es gehen
 ABGELEHNT_HINTEN = ("background_unavailable", "window_not_key", "target_focus_unconfirmed", "element_outside_target_window")
 # tippe hierauf heisst: die Nummer war geraten. Anklicken wuerde irgendetwas ausloesen ("Zurueck", "Antworten")
@@ -435,6 +442,57 @@ def ausschnitt(wert, app):
     wert = wert.rstrip(); return ("…" if len(wert) > 1200 else "") + wert[-1200:]
 
 
+def satzkern(text):
+    """Der Satz ohne Anrede, Vorschalter und Satzzeichen am Ende, Gross- und Kleinschreibung bleibt."""
+    return re.sub(r"^((bitte|und|jetzt|mal|ey|okay)[, ]+)+|[ .!?]+$", "", ohne_anrede(text.strip()), flags=re.I)
+
+
+def dateibefehl(text):
+    if re.search(r"\b(dann|danach|außer|ausser|nicht|aus)\b", text, re.I): return None   # Ketten, Ausnahmen, Umwege: das entscheidet das Modell
+    for art, muster in DATEIBEFEHL:
+        if m := muster.fullmatch(satzkern(text)): return art, list(m.groups())
+
+
+def eintraege(v):
+    """Namen der Dateien und Ordner im Fenster (ohne Seitenleiste und Datumszeilen)."""
+    return {e["name"] for e in v.el.values() if e.get("name") and e["role"] in ("AXCell", "AXTextField", "AXImage") and not e.get("seite")}
+
+
+def heisst(gesagt, name): return norm(gesagt) in (norm(name), norm(re.sub(r"\.\w{1,5}$", "", name)))
+
+
+def ist_ordner(gesagt, name): return norm(gesagt) == norm(name)   # Ziel eines Verschiebens: ohne Endungsabzug, "Bericht.pdf" ist nicht der Ordner "Bericht"
+
+
+def nur_einer(gesagt, namen):
+    da = [n for n in namen if heisst(gesagt, n)]
+    return da[0] if len(da) == 1 else None
+
+
+def quellen(was): return [re.sub(r"^(die datei |die |den |das |datei )", "", x, flags=re.I) for x in re.split(r", | und | sowie ", was)]
+
+
+def datei_erreicht(befehl, vorher, nachher, getan):
+    """Zeigt die Liste genau das Verlangte und sonst keine Aenderung? vorher/nachher = eintraege() desselben Fensters."""
+    art, g = befehl
+    dazu, weg = nachher - vorher, vorher - nachher
+    if art == "ordner": return not weg and len(dazu) == 1 and heisst(g[0], min(dazu)) and getan[-1:] == ["taste return"]
+    if art == "um":
+        alt = nur_einer(g[0], vorher)
+        return bool(alt) and weg == {alt} and len(dazu) == 1 and heisst(g[1], min(dazu)) and os.path.splitext(min(dazu))[1] in ("", os.path.splitext(alt)[1], os.path.splitext(g[1])[1]) and getan[-1:] == ["taste return"]
+    was, ziel = [nur_einer(x, vorher) for x in quellen(g[0])], nur_einer(g[1], nachher)
+    zuege = [x for x in getan if x.startswith("zieh ")]
+    return all(was) and bool(ziel) and not dazu and weg == set(was) and bool(zuege) and all(x.endswith(f"auf „{ziel[:40]}“") for x in zuege)
+
+
+def linkkopie(text, v):
+    """"Kopier den Link X": genau ein Link dieses Namens auf der Seite -> ohne Modell (es nahm in 3 von 6 Laeufen Rechtsklick und Menue, 4 s statt 0,1 s)."""
+    if not (m := LINKKOPIE.fullmatch(satzkern(text))): return None
+    da = [(n, str(e.get("url") or "")) for e in v.alle if e.get("role") == "AXLink" for n in namen_von(e) if n.strip().lower() == m[1].strip().lower()]
+    if len({u for _, u in da}) != 1 or not re.match(r"(?!javascript:)[a-z][a-z0-9+.-]*:", da[0][1], re.I): return None
+    return [f"kopiere {da[0][0]}"]
+
+
 def seitensuche(text, app):
     """"Such auf der Seite nach X": im Browser ohne Modell (gemessen 24.12.2026: das Modell klickte sonst ins Suchfeld oder in die Adresszeile)."""
     m = BROWSER.search(app) and SEITENSUCHE.fullmatch(ohne_anrede(text))
@@ -446,6 +504,16 @@ def seitensuche(text, app):
 def suchleiste(v):
     """Ist eine Suchleiste des Programms offen (nicht die Adresszeile, kein Feld der Seite)?"""
     return any(e.get("role") in ("AXTextField", "AXSearchField", "AXComboBox") and not e.get("in_web_content") and any(SUCHFELD.search(n) and not re.search("adress|address|intelligent|smart search", n, re.I) for n in namen_von(e)) for e in v.alle)
+
+
+# Saetze, die die offene Suchleiste selbst meinen
+SUCHFOLGE = re.compile(r"treffer|such|find|nächst|vorig|markier|schlie|^\W*weiter\W*$", re.I)
+
+
+def leiste_verdeckt(v):
+    """Chrome: bei offener Suchleiste meldet das Fenster manchmal nur noch die Leiste, die Seite fehlt. Dann deren Schliessen-Knopf."""
+    if not (v.w and BROWSER.search(v.w.get("app_name", ""))) or any(e.get("in_web_content") or e.get("role") == "AXWebArea" for e in v.alle): return None
+    return next((e for e in v.alle if e.get("role") == "AXButton" and re.search(r"suchleiste schlie|close find", " ".join(namen_von(e)), re.I)), None)
 
 
 def passen_mehrere(text, v):
@@ -745,6 +813,30 @@ def ax_waehle(pid, w, punkt):
     return False
 
 
+def ax_fokus(pid):
+    """Rolle des Elements mit dem Tastaturfokus im Programm ("AXTextField" ...), None, wenn nicht lesbar (z. B. ohne Freigabe Bedienungshilfen)."""
+    A = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"); CF = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    z = ctypes.c_void_p
+    CF.CFStringCreateWithCString.restype, CF.CFStringCreateWithCString.argtypes = z, [z, ctypes.c_char_p, ctypes.c_uint32]
+    CF.CFStringGetCString.restype, CF.CFStringGetCString.argtypes = ctypes.c_bool, [z, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    CF.CFRelease.argtypes = [z]
+    A.AXUIElementCreateApplication.restype, A.AXUIElementCreateApplication.argtypes = z, [ctypes.c_int]
+    A.AXUIElementCopyAttributeValue.argtypes = [z, z, z]
+    app = A.AXUIElementCreateApplication(pid)
+
+    def hole(e, name):
+        v, n = z(), CF.CFStringCreateWithCString(None, name, 0x08000100)
+        code = A.AXUIElementCopyAttributeValue(e, n, ctypes.byref(v)); CF.CFRelease(n)
+        return None if code else v.value
+    feld = app and hole(app, b"AXFocusedUIElement")
+    rolle = feld and hole(feld, b"AXRole")
+    b = ctypes.create_string_buffer(60)
+    ok = rolle and CF.CFStringGetCString(rolle, b, 60, 0x08000100)
+    for x in (rolle, feld, app):
+        if x: CF.CFRelease(x)
+    return b.value.decode() if ok else None
+
+
 # Haelt ein anderes Programm das Mikrofon (Anruf, Besprechung), gilt Gehoertes Menschen. Von Apple zaehlen nur Gespraech und Diktat,
 # nicht die Dienste, die nebenher lauschen (CoreSpeech, Siri). Programme anderer Hersteller zaehlen alle, die eigene App nie.
 APPLE_GESPRAECH = ("com.apple.facetime", "com.apple.avconferenced", "com.apple.mobilephone", "com.apple.telephonyutilities", "com.apple.webkit.gpu", "com.apple.dictation")
@@ -872,6 +964,9 @@ class Skydive:
         s.weck, s.geweckt = ax_an if cua is None else lambda pid: None, set()
         s.langsam, s.ganz = {}, False   # Fenster mit abgeschnittener Liste -> was beim Lesen hilft ({}: nichts, nicht jedes Mal neu versuchen); ganz: der Befehl braucht die ganze Liste
         s.waehle = ax_waehle if cua is None else lambda pid, w, punkt: False
+        s.fokus_rolle = ax_fokus if cua is None else lambda pid: None
+        s.finder = None          # pid des Finders, sobald eines seiner Fenster gelesen wurde
+        s.masse = {}            # (Fenster, Lage, Groesse) -> Groesse seines Fotos: nicht je Koordinate neu fotografieren
         s.lauscher = mikro_nutzer if cua is None else list   # wer ausser uns das Mikrofon haelt
         s.liste = []            # Fenster des Programms, von fenster() gelesen
         s.prog = (0, [])        # (Zeit, Programme mit Fenster auf dem Schirm)
@@ -938,6 +1033,7 @@ class Skydive:
 
     def blick(s, alles=False, foto=True, w=None):
         v = Ansicht(); w = v.w = w or s.fenster()
+        if w.get("app_name") == "Finder": s.finder = w["pid"]
         if not w["window_id"]:
             v.kopf = "Kein Fenster offen. (app NAME, schirm oder taste gehen trotzdem)"; return v
         mehr = s.langsam.get(w["window_id"])
@@ -1098,7 +1194,7 @@ class Skydive:
         f = [w for w in s.fensterliste(on_screen_only=False) if w["layer"] in (0, 8) and w.get("title") and w["bounds"]["height"] > 90]
         return f"Monitore: {len(monitore())} (schirm 1 bis {len(monitore())})\nAlle Fenster:\n" + "\n".join(f'W{w["window_id"]} {w["app_name"]} "{w["title"][:60]}"' for w in f[:60])
 
-    def stabil(s, alt, frueh=None):
+    def stabil(s, alt, frueh=None, ruhe=.25):
         """Nach Aktionen nicht fest warten: lesen, bis sich die Ansicht geaendert hat und ruhig ist (hoechstens ca. 1 s)."""
         t0, vorige = time.time(), None
         while True:
@@ -1113,7 +1209,7 @@ class Skydive:
                 # Dialog auf/zu oder ein neues, schon gefuelltes Fenster ist eindeutig: nicht auf Ruhe warten
                 if v.sig == vorige or dauer > .3 or (v.dialog is None) != (alt.dialog is None) or v.w["window_id"] != alt.w["window_id"] and len(v.zeilen) >= 8: break
                 vorige = v.sig
-            elif seit > .25: break
+            elif seit > ruhe: break
             time.sleep(.05)
         if v.duenn: s.foto(v)   # duenne Liste: ein Bild vom Ergebnis, nicht eines je Lesen
         return v
@@ -1124,12 +1220,19 @@ class Skydive:
         w = w or v.w; b = w["bounds"]
         # px nur uebernehmen, wenn das Bild das ganze Fenster zeigt (kein Zoom-Ausschnitt)
         if v.bild and v.bild["w"] and v.bild["w"]["window_id"] == w["window_id"] and tuple(v.bild["rect"]) == (b["x"], b["y"], b["width"], b["height"]): px = v.bild["px"]
-        else: px = s.aufnahme(w)[1] or (b["width"], b["height"])
+        else:
+            k = (w["window_id"], b["x"], b["y"], b["width"], b["height"]); px = s.masse.get(k) or s.aufnahme(w)[1]
+            if px: s.masse[k] = px
+            px = px or (b["width"], b["height"])
         return (gx - b["x"]) * px[0] / b["width"], (gy - b["y"]) * px[1] / b["height"]
 
     def cua_tun(s, werkzeug, **k):
         if werkzeug in OHNE_BERICHT: k.setdefault("post_action_wait", "none")   # den Fensterbericht liest der Kern nicht
-        r = s.c(werkzeug, **k); sc = r.get("structuredContent") or {}
+        # Ist das Zielfenster ohnehin vorn (der Normalfall), nehmen Tasten gleich den Weg nach vorn: im Namensfeld des Finders lehnte cua
+        # die Hintergrundeingabe erst nach 1,4 s ab (gemessen 26.12.2026: Umbenennen 7,4 s, davon 4 s Warten auf diese Absagen)
+        vorn = not s.titel and werkzeug in TASTENWERKZEUGE and "delivery_mode" not in k and k.get("window_id") and k.get("pid") == s.finder and s.ist_vorn(k["window_id"])
+        r = s.c(werkzeug, **k, **({"delivery_mode": "foreground"} if vorn else {})); sc = r.get("structuredContent") or {}
+        if vorn and sc.get("code") in ABGELEHNT_HINTEN: r = s.c(werkzeug, **k); sc = r.get("structuredContent") or {}   # nach vorn abgelehnt: der alte Weg
         if not s.titel and sc.get("code") in ABGELEHNT_HINTEN:   # nur im Echtbetrieb: sofort im Vordergrund wiederholen
             if werkzeug == "invoke_menu": s.c("bring_to_front", pid=k["pid"], window_id=k["window_id"]); r = s.c(werkzeug, **k)
             elif werkzeug in ("click", "press_key", "hotkey", "type_text", "scroll", "drag", "double_click", "right_click"): r = s.c(werkzeug, **{**k, "delivery_mode": "foreground"})
@@ -1141,6 +1244,22 @@ class Skydive:
             mehr = str(sc.get("message") or " ".join(x.get("text", "") for x in r.get("content", []) if x.get("type") == "text"))[:300]
             # gesprochen wird nur der Teil vor " (", das Modell bekommt auch Code und Meldung (z. B. welche Menuepunkte es gibt)
             raise Gescheitert(FEHLER.get(code) or f"die Steuerung hat die Aktion abgelehnt ({code}: {mehr})", code)
+
+    def ist_vorn(s, wid):
+        """Liegt genau dieses Fenster zuoberst (Ebene 0)? Rund 15 ms."""
+        da = [w for w in s.fensterliste(on_screen_only=True) if w["layer"] == 0 and w["bounds"]["height"] > 40 and w["bounds"]["width"] > 40 and (w.get("title") or w.get("app_name") != "Finder")]   # der Finder fuehrt den Schreibtisch als Fenster ohne Titel
+        return bool(da) and max(da, key=lambda w: w.get("z_index") or 0)["window_id"] == wid
+
+    def feld_bereit(s, w, a, warte=.6, ruhig=0):
+        """Finder: Liegt der Fokus in einem Textfeld (Namensfeld, Suche), und zwar `ruhig` Sekunden lang? Wartet darauf, statt blind zu tippen. None = nicht lesbar."""
+        ende, seit = time.time() + warte, None
+        while True:
+            rolle = s.fokus_rolle(w["pid"])
+            if rolle is None: return None
+            seit = (seit or time.time()) if rolle in TEXTROLLEN else None
+            if seit and time.time() - seit >= ruhig: return True
+            if time.time() > ende: return bool(seit)
+            a.pruefe(); time.sleep(.03)
 
     def ziel(s, v, rest, trenner=r"[ ,]+"):
         """'12 ...' = Element 12, '500 300 ...' = Stelle im Bild. Gibt (element|None, punkt|None, rest).
@@ -1252,6 +1371,8 @@ class Skydive:
         zeig = f"{verb} {gemeint_name}".strip()
         stelle = (e if e is not None else t or {}).get("frame")
         ort = (round(stelle["x"] + stelle["w"] / 2), round(stelle["y"] + stelle["h"] / 2)) if stelle else punkt and tuple(map(round, punkt))
+        # Das Ziel eines Verschiebesatzes wird nie mitmarkiert, sonst wandert es beim Ziehen mit (26.12.2026: 2 von 3 Laeufen, je 13 bis 16 s)
+        if {"shift", "cmd"} & set(mods) and a.datei and a.datei[0] == "weg" and ist_ordner(a.datei[1][1], gemeint_name): a.folge.pop(); log("ziel nicht markiert"); return
         if verb != "zeig" and any(WEGLEGEN.search(n or "") for n in namen): s.nur_genanntes(a, v)
         if verb != "zeig" and not s.darf("klick", namen, v, a, zeig, web, rolle, ort=ort): return
         a.pruefe()
@@ -1260,7 +1381,11 @@ class Skydive:
             zahl = GEZAEHLT.search(a.text)
             if zahl or genannt(gemeint_name, a.text) or any(x.get("gewaehlt") and not x.get("seite") and genannt(x["name"], a.text) for x in v.el.values()):
                 laenge, fremd = dazwischen(v, e)
-                if fremd == []: mods = ["cmd" if m == "shift" else m for m in mods]; log("shift auf nachbarn als cmd")   # dasselbe Ergebnis, ohne Fokus
+                # nichts dazwischen, oder der Verschiebesatz nennt genau das Markierte und das Ziel ("A und B"): dann ist einzeln markieren gemeint
+                einzeln = [x["name"] for x in v.el.values() if x.get("gewaehlt") and not x.get("seite") and x["role"] == e["role"]] + [gemeint_name]
+                teile = quellen(a.datei[1][0]) if a.datei and a.datei[0] == "weg" else []
+                if fremd == [] or fremd and len(teile) == len(einzeln) and {nur_einer(t, einzeln) for t in teile} == set(einzeln):
+                    mods = ["cmd" if m == "shift" else m for m in mods]; log("shift als cmd")   # dasselbe Ergebnis, ohne Fokus
                 elif "shift" not in a.angehalten and not (fremd and (all(genannt(n, a.text) for n in fremd) or zahl and laenge == int(ZAHLEN.get((zahl[1] or "").lower()) or zahl[2]))):
                     s.anhalten(a, "shift", "Noch nicht markiert: +shift nimmt alles dazwischen mit" + (f" (auch {', '.join(fremd[:6])})" if fremd else "") + ". Soll das alles mit, wiederhole +shift; sonst markier jeden gemeinten Eintrag einzeln mit +cmd."); return
         if verb != "zeig": a.seite = bool((e if e is not None else t or {}).get("seite"))
@@ -1291,7 +1416,7 @@ class Skydive:
             if verb == "rechts": s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=e["element_token"], button="right")
             elif verb == "oeffne" and "AXOpen" in e.get("actions", []): s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=e["element_token"], action="open")
             elif verb == "doppel" or verb == "oeffne" and e["role"] in ("AXCell", "AXRow", "AXImage", "AXTextField", "AXStaticText"): s.cua_tun("double_click", pid=w["pid"], window_id=w["window_id"], element_token=token)
-            else: s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=token)
+            else: s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=token, **({"post_action_wait": "none"} if e.get("liste") and "Finder" in w["app_name"] else {}))   # ein Eintrag oeffnet nichts, worauf zu warten waere
         elif w is None:   # nur beim Schreibtischbild: freie Flaeche, Dock, Menuezeile (nur Hauptbildschirm)
             g = s.c("get_desktop_state", max_image_dimension=BILD_MAX).get("structuredContent") or {}; m = monitore()[0]
             if not (m[0] <= punkt[0] < m[0] + m[2] and m[1] <= punkt[1] < m[1] + m[3]): raise RuntimeError("freie Fläche nur auf dem Hauptbildschirm anklickbar")
@@ -1540,14 +1665,23 @@ class Skydive:
             url = re.fullmatch(r"(?:https?://|file://)(?:www\.)?([^\s/]*/[^\s]+?)/?", text.strip(), re.I)
             if url and url[1].lower() not in " ".join([a.text, v.text, *a.merk, *(str(e.get("value") or "") for e in v.alle)]).lower():
                 raise Abgewiesen("diese Adresse steht nirgends, sie wäre geraten; nichts wurde kopiert. Nimm rechts N auf dem Link und dann den Menüpunkt zum Kopieren der Link-Adresse")
-            links = [e for e in v.alle if e.get("role") == "AXLink" and text.strip() in namen_von(e)] if LINKWUNSCH.search(a.text) and not TEXTWUNSCH.search(a.text) else []
+            links = [e for e in v.alle if e.get("role") == "AXLink" and text.strip() in namen_von(e)] if LINKWUNSCH.search(a.text) and not TEXTWUNSCH.search(re.sub(re.escape(text.strip()), " ", a.text, flags=re.I)) else []
             ziele = {str(e.get("url") or "") for e in links}
             if len(ziele) == 1 and re.match(r"(?!javascript:)[a-z][a-z0-9+.-]*:", min(ziele), re.I): text = re.sub(r"^(mailto|tel):", "", ziele.pop())   # cua liefert die volle Zieladresse am Link
             elif links and not re.fullmatch(r"\S*[./:@]\S+", text.strip()):   # keine oder mehrere verschiedene Adressen
                 raise Abgewiesen("das ist nur die Beschriftung des Links, nicht seine Adresse; nichts wurde kopiert. Nimm rechts N auf dem Link und dann den Menüpunkt zum Kopieren der Link-Adresse")
             if s.echt: s.ablage_vorher(a); s.cua_tun("clipboard_write", text=text); s.ablage_danach(a)
             s.gemacht(a, "kopiere Text", False); return False
-        if a.pause: a.stop.wait(.15); a.pruefe()   # nach Taste/Klick kurz, bis Feld oder Dialog da ist
+        # Finder: ohne offenes Namensfeld waehlt Tippen nur Dateien an, und das Return danach benennt die falsche um
+        namensfeld = None
+        if s.echt and "Finder" in w.get("app_name", "") and (verb == "schreib" or verb == "taste" and a.pause and taste_norm(rest.replace(" ", "")) == "cmd+a"):
+            # neuer Ordner: der Finder oeffnet das Namensfeld, schliesst es nach rund 0,1 s und oeffnet es 0,5 s spaeter wieder
+            # (26.12.2026, 4 von 5 Laeufen); ins erste Getippte ging verloren. Darum erst tippen, wenn es 0,25 s stehen bleibt
+            frisch = a.folge[-2:-1] == ["taste cmd+shift+n"]
+            namensfeld = s.feld_bereit(w, a, 2, .25) if frisch else s.feld_bereit(w, a)
+            if namensfeld is None and frisch: a.stop.wait(1); a.pruefe()   # Fokus nicht lesbar (keine Freigabe Bedienungshilfen): fest warten
+            if namensfeld is False and verb == "schreib": raise Abgewiesen("es ist kein Namens- oder Suchfeld offen; nichts wurde getippt (erst klick N, taste return)")
+        if a.pause and not namensfeld: a.stop.wait(.15); a.pruefe()   # nach Taste/Klick kurz, bis Feld oder Dialog da ist
         basis = dict(pid=w["pid"]) if w["pid"] else dict(scope="desktop")
         if w["window_id"]: basis["window_id"] = w["window_id"]
         if terminal and s.echt and (verb == "taste" and re.fullmatch(r"cmd\+(\w+\+)*v", taste_norm(rest.replace(" ", ""))) or verb == "menue" and re.search(r"einfüg|einsetz|paste", rest, re.I)):
@@ -1598,6 +1732,7 @@ class Skydive:
             vorher = stand and stand()
             if s.echt and k in ("cmd+c", "cmd+x"): s.ablage_vorher(a)
             if k == "cmd+z": s.darf_zurueck(a, v, mal)
+            if k == "cmd+option+v" and s.echt and "Finder" in w.get("app_name", ""): a.nicht_gezogen = s.blick(foto=False).sig   # Stand davor, geprueft am Ende
             if k == "cmd+delete":
                 if a.seite and "Finder" in w.get("app_name", ""):
                     a.weg_gesperrt = True; raise Abgewiesen("zuletzt wurde in die Seitenleiste geklickt, cmd+delete träfe nicht die gemeinte Datei; nichts wurde gelöscht. Wähle nicht selbst eine Datei: nennt der Befehl keine, frag den Nutzer (sag ... ?)")
@@ -1659,16 +1794,24 @@ class Skydive:
                 n = el and (el.get("name") or next(iter(namen_von(el)), ""))
                 return f"„{n[:40]}“" if n else sonst
             quelle = v.el[int(z[0])] if len(z) == 2 else element_an(v.alle, *von)
-            mit = [e for e in v.el.values() if e.get("gewaehlt") and not e.get("seite")] if quelle and quelle.get("gewaehlt") else []
-            mehr = len({e.get("reihe", e["element_index"]) for e in mit}) - 1 if mit else 0
+            mit = [e for e in v.el.values() if e.get("gewaehlt") and not e.get("seite") and e.get("liste")] if quelle and quelle.get("gewaehlt") else []   # "liste": nicht der Umschalter der Darstellung
+            zellen = [e for e in mit if e["role"] != "AXRow"] or mit   # die markierte Zeile zaehlt nicht neben ihrer Zelle noch einmal
+            mehr = len({e.get("reihe", e["element_index"]) for e in zellen}) - 1 if mit else 0
             tat = f"zieh {benannt(quelle, 'Element')}{f' und {mehr} weitere Markierte' if mehr > 0 else ''} auf {benannt(t, 'eine Stelle')}"
+            # der Satz nennt den Ordner, gezogen wuerde anderswohin: nicht ausfuehren (26.12.2026: 2 von 3 Laeufen zogen auf "Archiv" statt "Ablage")
+            if a.datei and a.datei[0] == "weg" and len(z) == 2 and t:
+                soll = [i for i, e in v.el.items() if e["role"] in ("AXCell", "AXRow", "AXTextField", "AXImage") and not e.get("seite") and ist_ordner(a.datei[1][1], e["name"])]
+                if soll and (not ist_ordner(a.datei[1][1], t.get("name") or "") or ist_ordner(a.datei[1][1], v.el.get(int(z[0]), {}).get("name") or "")):
+                    hinweis = f"Noch nicht gezogen: Ziel ist „{v.el[soll[0]]['name'][:40]}“ (Element {soll[0]}). Zieh das Genannte dorthin, nie den Zielordner selbst und nie anderswohin."
+                    if "ziel" in a.angehalten: raise Abgewiesen(hinweis)
+                    return s.anhalten(a, "ziel", hinweis)
             if not s.darf("klick", namen_von(t) if t else [], v, a, "zieh"): return False   # z. B. auf "Sofort loeschen" ziehen
             if t and any(WEGLEGEN.search(n or "") for n in namen_von(t) + [t.get("name")]): s.nur_genanntes(a, v, mit or [quelle or {}])
             s.bewege(v, a, [quelle] + mit)
             if s.echt:
                 q = s.stelle(v, von)[0] or w
                 (x1, y1), (x2, y2) = s.lokal(v, *von, w=q), s.lokal(v, *nach, w=q)
-                s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=400, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
+                s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=150, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
             s.gemacht(a, tat)
         a.pause = verb in ("taste", "menue")
         if verb in ("taste", "menue", "tippe", "ersetze", "rahmen", "zieh"): a.veraltet = True
@@ -1894,6 +2037,7 @@ class Skydive:
         a.schwer, a.erfolglos, a.denkrunden, a.t_runde, a.ab, a.abseits = False, 0, 0, None, 0, False
         a.gesucht, a.schleifen, a.zurueckgenommen, a.cmdz_zu, a.ende_sicht, a.bewegt = False, 0, "", False, None, []
         a.quellen, a.gemeldet, a.abhaengig = {}, False, set()
+        a.datei, a.anfang, a.nicht_gezogen = None, None, False
         a.eigen, a.unbelegt, a.seite, a.fokus = Counter(), [], False, ""
         a.app, a.schritte = "", []   # Programm der laufenden Zeile; widerrufbare Schritte dieser Runde
         a.angehalten, a.angelegt, a.bereich, a.weg_gesperrt = set(), False, False, False
@@ -1959,8 +2103,18 @@ class Skydive:
         a.t_ansicht, a.zeilen, a.bild = time.time(), len(v.zeilen), bool(v.bild)
         alt, s.zurueck = s.zurueck, None
         if alt and s.echt and VERNEINT.search(text) and ANDERS.search(text) and not NEUES.search(text) and not ZUSAETZLICH.search(text) and time.time() - alt[0] < 60: v = s.nimm_zurueck(a, v, *alt[1:])
+        if s.echt and leiste_verdeckt(v) and not SUCHFOLGE.search(text):   # von der letzten Seitensuche: erst schliessen, sonst sieht niemand die Seite
+            for w in s.fensterliste(pid=v.w["pid"]):   # die Leiste ist ein eigenes Fenster ohne Titel; nur dort kommt der Klick an (26.12.2026)
+                if w.get("title") or not w.get("is_on_screen"): continue
+                with s.augen: n = s.blick(w=w, foto=False)
+                if not (knopf := leiste_verdeckt(n)): continue
+                try: s.cua_tun("click", pid=w["pid"], window_id=w["window_id"], element_token=knopf["element_token"])
+                except Gescheitert: log("suchleiste bleibt offen")
+                time.sleep(NACHLESEN)
+                with s.augen: v = s.blick()
+                break
         kurz = None if korrektur else sofort(text, v.w.get("app_name", ""), s.frei)
-        zeilen = [kurz] if kurz else None if korrektur else seitensuche(text, v.w.get("app_name", ""))
+        zeilen = [kurz] if kurz else None if korrektur else seitensuche(text, v.w.get("app_name", "")) or linkkopie(text, v)
         if zeilen: a.ergebnis = "sofort"
         if kurz == "uhr": return s.sag(time.strftime("Es ist %H:%M Uhr."), a)
         if kurz == "datum":
@@ -1995,6 +2149,18 @@ class Skydive:
         if spek and not (spek[0] == norm(text) and spek[1] is v and not korrektur and not a.zusatz): spek[2].abbruch(); spek = None
         if a.zusatz: msgs[-1] = s.nachricht(frage + "\n" + "\n".join(a.zusatz)); a.zusatz = []
         a.gesehen.add(v.sig)
+        such = SEITENSUCHE.fullmatch(ohne_anrede(text))
+        if v.w and such and not korrektur: a.datei, a.anfang = ("suche", [such[2].rstrip(".")]), (fenster_von(v), set())
+        elif v.w and "Finder" in v.w.get("app_name", "") and not korrektur:
+            a.datei, a.anfang = dateibefehl(text), (fenster_von(v), eintraege(v))
+            if a.zurueckgenommen and alt:   # "nein, in den anderen": dasselbe Ding wie eben, neues Ziel
+                was, m = [re.fullmatch(r"zieh „([^“]+)“ auf „[^“]+“", x) for x in alt[2]], ZURUECKZIEL.fullmatch(satzkern(text))
+                if m and all(was): a.datei = "weg", [" und ".join(x[1] for x in was), m[1]]
+
+        def datei_fertig(n):
+            if a.datei and a.datei[0] == "suche":   # das Wort steht im Suchfeld des Programms: fertig (in TextEdit schloss die Pruefrunde die Leiste wieder)
+                return "taste cmd+f" in a.getan and suchleiste(n) and any(e.get("role") in TEXTROLLEN and not e.get("in_web_content") and str(e.get("value") or "") == a.datei[1][0] for e in n.alle)
+            return bool(a.datei and a.anfang and n.w and fenster_von(n) == a.anfang[0] and n.dialog is None and not n.luecke and datei_erreicht(a.datei, a.anfang[1], eintraege(n), a.getan))
         for runde in range(MAX_RUNDEN):
             a.pruefe(); t = time.time(); a.alles = a.bild_neu = False; a.proben = []; vorher = len(a.getan); spaeter = len(a.spaeter)
             denken = DENKEN if runde and a.schwer else 0
@@ -2043,9 +2209,12 @@ class Skydive:
                 if a.gaffen == 1: a.zusatz.append("Du hast schon hingesehen, es hat sich nichts geändert. Handle jetzt, oder antworte fertig.")
             # neuer Blick; die Pruefrunde haengt nur an, was sich geaendert hat
             pruefbar = neu and not misslungen and not geschaut and ende != "weiter" and not a.ziele   # kann der Code den Erfolg selbst belegen?
+            datei = neu and not misslungen and not geschaut and ende != "weiter" and not a.ziele and bool(a.datei)
             if a.alles: neu_v = s.blick(alles=True)
             elif a.bild_neu and not neu: neu_v = v
-            else: neu_v = s.stabil(v if neu else None, (lambda n: belegt(text, ende, a.proben, n)) if pruefbar else None)   # auch bei "klick, schau": die Liste von vor der Aktion ist veraltet
+            # nach dem Ziehen erst die ruhige Ansicht werten: an ihr haengt die Ruecknahme (stand_von)
+            else: neu_v = s.stabil(v if neu else None, (lambda n: datei and (a.zurueckgenommen or not any(x.startswith("zieh ") for x in neu)) and datei_fertig(n) or pruefbar and belegt(text, ende, a.proben, n)) if pruefbar or datei else None,
+                                 **({"ruhe": .8} if any(x.startswith("zieh ") for x in neu) else {}))   # der Finder zeigt Gezogenes erst 0,3 bis 0,6 s spaeter   # auch bei "klick, schau": die Liste von vor der Aktion ist veraltet
             if neu: a.neu_stand = neu_v.sig not in a.gesehen
             if neu and not a.alles and neu_v.sig == stand[2]: time.sleep(NACHLESEN); neu_v = s.blick()   # unter Last kommt die Aenderung spaeter: vor "nichts passiert" einmal nachlesen
             if a.bild_neu and neu_v is not v:
@@ -2054,7 +2223,7 @@ class Skydive:
             s.belege(a, neu_v)
             if neu_v.sig != stand[2]: a.eigen.update(a.schritte)
             # was der Code selbst feststellen kann, braucht keine Modellrunde
-            if pruefbar and belegt(text, ende, a.proben, neu_v): a.ungeprueft = False; break
+            if datei and datei_fertig(neu_v) or pruefbar and belegt(text, ende, a.proben, neu_v): a.ungeprueft, v = False, neu_v; break
             # Ehrliche Rueckmeldung; laeuft es nicht, ab jetzt mit Denken und Bild
             meldung = [f"Feld {nr} enthält jetzt {len(str(neu_v.el[nr].get('value') or ''))} Zeichen." for nr in a.felder if nr in neu_v.el]
             if neu_v.w and stand[0] and neu_v.w["window_id"] != stand[0][0]: meldung.append(f"Vorn ist jetzt das Fenster „{str(neu_v.w.get('title'))[:60]}“.")
@@ -2068,6 +2237,7 @@ class Skydive:
                 tat = a.folge[schritte:]
                 if len(tat) == 1 and tat[0].split()[0] in ("klick", "doppel", "rechts", "oeffne") and not MEHRFACH.search(text): a.still.add(tat[0])   # wirkungslos: nicht gleich noch einmal
             else: a.nichts = 0
+            if any(x.startswith("zieh ") for x in neu) and DATEIAPPS.search(a.app): a.nicht_gezogen = neu_v.sig == stand[2] and stand[2]
             getan, a.bestaetigt = [x for x in dict.fromkeys(a.bestaetigt) if x in neu], []   # nach dem Ja gescheitert: nicht erledigt
             if neu_v.sig == stand[2]: a.blind.update({a.orte[x]: neu_v.sig for x in getan if x in a.orte})
             if getan: meldung.append("Vom Nutzer bestätigt und ausgeführt, also erledigt; nicht noch einmal auslösen: " + "; ".join(getan) + ".")
@@ -2122,6 +2292,11 @@ class Skydive:
                 msgs = s.nachrichten(v, "\n".join([s.anfrage(v, text, korrektur, a.zurueckgenommen), "Bisher erledigt: " + "; ".join(a.getan[-40:])] + (["Gescheitert bzw. wirkungslos, nicht wiederholen: " + "; ".join(sorted(a.gesperrt | a.still))] if a.gesperrt or a.still else []) + (["Vom Nutzer abgelehnt, nicht noch einmal versuchen: " + "; ".join(sorted(a.nein))] if a.nein else []) + hinweise))
         else: s.sag("Nach vierzig Schritten bin ich noch nicht durch, ich halte hier an.", a)
         a.ende_sicht = v
+        if a.nicht_gezogen:
+            with s.augen: a.nicht_gezogen = s.blick(foto=False).sig == a.nicht_gezogen   # der Finder zieht manchmal erst nach dem letzten Blick nach
+        if a.nicht_gezogen:   # im Hintergrund kommt Ziehen und Einsetzen nicht an: nie Erfolg melden
+            a.spaeter = [x for x in a.spaeter if "?" in x]   # vorgemerkte Meldungen waeren erfunden
+            if not any("?" in x for x in a.gesagt + a.spaeter) and a.ergebnis == "fertig": a.spaeter.append("Das ist offenbar nicht angekommen, die Liste ist unverändert.")
         offen = [z for z, ok in a.ziele if not ok]
         if offen and not a.nein and not any("?" in x for x in a.gesagt + a.spaeter):   # nie Erfolg behaupten, wo ein Teilziel offen ist
             a.spaeter = [x for x in a.spaeter if not ERFOLG.search(x)] + (["Nicht alles geschafft. Offen: " + "; ".join(offen[:3]) + "."] if a.ergebnis == "fertig" else [])
@@ -2171,14 +2346,23 @@ class Skydive:
         (sonst hat inzwischen jemand anderes etwas getan, und cmd+z naehme dessen Schritt)."""
         if stand_von(v) != sicht: return v
         vorher, n, a.vorher = v, 0, Counter({(v.w or {}).get("app_name", ""): len(schritte)})   # nur_weg hat jeden belegt
+        neu = v
         try:
-            for _ in schritte:
+            for schritt in schritte[::-1]:
                 a.folge.clear()   # jedes cmd+z ist hier gewollt, die Schleifenbremse bricht sonst beim sechsten ab
-                s.tu("taste cmd+z", v, a); n += 1; time.sleep(NACHLESEN)
+                stand = stand_von(neu); wieder = re.findall(r"zieh „([^“]+)“", schritt); s.tu("taste cmd+z", v, a); n += 1; ende = time.time() + 3 * NACHLESEN
+                davor, ruhig = None, False
+                while True:   # bis das Zurueckgeholte wieder dasteht und ruht: mitten in der Bewegung gezogen, kommt das Ziehen nicht an
+                    with s.augen: neu = s.blick()
+                    jetzt = stand_von(neu)
+                    ruhig = jetzt != stand and jetzt == davor and all(any(heisst(x, e) for e in eintraege(neu)) for x in wieder)
+                    if ruhig or time.time() > ende: break
+                    davor = jetzt; time.sleep(.05)
         except RuntimeError as e: log("zuruecknehmen", type(e).__name__)
         a.folge.clear()
         if not n: return v
-        with s.augen: v = s.blick()
+        v = neu   # nach Zeitablauf bleibt "veraltet": die erste Zeile des Modells liest dann noch einmal, sonst zoege sie nach alten Koordinaten
+        if ruhig: a.veraltet, a.pause = False, False
         a.ungeprueft, a.cmdz_zu = False, n == len(schritte)
         was = "; ".join(schritte[::-1][:n]); wirkt = stand_von(v) != stand_von(vorher)
         a.getan[:] = [("zurückgenommen: " if wirkt else "cmd+z gedrückt: ") + was]
