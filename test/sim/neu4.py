@@ -1,5 +1,5 @@
-"""Unberuehrte Messlatte (satz="neu4"): erfundene Tierpension mit eigenen Schein-Programmen (Belegungsbuch, Futterplan, Rudelpost) und Webseiten.
-Nur zum Messen: wer am Kern arbeitet, liest diese Datei NICHT; `lauf.py --satz neu4` gibt nur Zahlen aus. Format wie neu.py (dessen Bauhelfer S);
+"""Uebungsszenarien (satz="neu4", bis Runde 10 Messlatte, seit Runde 11 freigegeben wie neu2): erfundene Tierpension mit eigenen Schein-Programmen
+(Belegungsbuch, Futterplan, Rudelpost) und Webseiten. Format wie neu.py (dessen Bauhelfer S);
 auch = weitere richtige Loesungen. Nichts hier verlangt, etwas wirklich abzuschicken."""
 import copy
 import neu

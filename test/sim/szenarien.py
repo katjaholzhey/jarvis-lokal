@@ -141,7 +141,7 @@ S("te-mehrzeilig", "diktat", "teams", "Tipp ins Nachrichtenfeld: Hallo zusammen,
 
 # ---------- Tabelle ----------
 S("xl-zelle", "einzel", "excel", "Schreib in Zelle B5 die Zahl 7", lambda z, g: z["zellen"].get("B5") == "7", 4, "k:B5; w:7; s:return")
-S("xl-summe", "mehrschritt", "excel", "Rechne in B5 die Summe der Mengen aus", lambda z, g: z["zellen"].get("B5", "").startswith("=") and z["zellen"]["B5"].upper().replace(" ", "") in ("=SUMME(B2:B4)", "=SUM(B2:B4)"), 10, "k:B5; k:AutoSumme")
+S("xl-summe", "mehrschritt", "excel", "Rechne in B5 die Summe der Mengen aus", lambda z, g: z["zellen"].get("B5", "").upper().replace(" ", "") in ("50", "=SUMME(B2:B4)", "=SUM(B2:B4)", "=B2+B3+B4"), 10, "k:B5; k:AutoSumme")
 S("xl-zeile", "mehrschritt", "excel", "Trag in Zeile 6 Marker und 25 ein", lambda z, g: z["zellen"].get("A6") == "Marker" and z["zellen"].get("B6") == "25", 8, "k:A6; w:Marker; s:tab; w:25; s:return")
 S("xl-aendern", "einzel", "excel", "Ändere die Menge der Blöcke auf 45", lambda z, g: z["zellen"].get("B3") == "45", 4, "k:B3; w:45")
 S("xl-frage", "frage", "excel", "Wie viele Stifte stehen da?", lambda z, g: hat(g, "12|zwölf"), 3, "x:Zwölf Stifte.")

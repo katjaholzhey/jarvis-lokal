@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><title>Alltag</title><style>body{font:16px sans-serif;margin:24px}button,input,select{font-size:16px;padding:5px 10px;margin:3px}h2{font-size:18px;margin-top:28px}.f{height:520px}</style>
+<h1>Bestellseite (erfunden)</h1>
+<p>Gutscheincode: <span id=code>WINTER-4711</span></p>
+<p><a href="alltag2.html">Preisliste</a></p>
+<label>Vorname <input aria-label="Vorname" id=vorname></label> <label>Nachname <input aria-label="Nachname" id=nachname></label><br>
+<label>Ort <input aria-label="Ort" id=ort></label> <label>Kundennummer <input aria-label="Kundennummer" id=kunde></label><br>
+<label>Anrede <select aria-label="Anrede" id=anrede><option>keine</option><option>Frau</option><option>Herr</option></select></label>
+<label><input type=checkbox id=news aria-label="Newsletter"> Newsletter</label><br>
+<p>Sorten:</p>
+<button>Apfel</button><br><button>Birne</button><br><button>Kirsche</button><br><button>Pflaume</button>
+<p id=stand>Stand:</p>
+<div class=f></div><h2 id=a1>Abschnitt Zahlung</h2><p>Erfundener Text zur Zahlung.</p>
+<div class=f></div><h2 id=a2>Abschnitt Lieferbedingungen</h2><p>Erfundener Text zur Lieferung.</p>
+<div class=f></div><h2 id=a3>Abschnitt Impressum</h2><p>Erfundener Text.</p><div class=f></div>
+<script>
+let n=+sessionStorage.n||0;sessionStorage.n=++n;const basis=devicePixelRatio;let gewaehlt="";
+const v=i=>document.getElementById(i).value;
+function zeig(){const sicht=[...document.querySelectorAll('h2')].filter(h=>{const r=h.getBoundingClientRect();return r.top>=-5&&r.top<innerHeight}).map(h=>h.textContent.split(' ')[1]).join(',');
+const t=`Stand: laden=${n} zoom=${devicePixelRatio} vorname=${v('vorname')} nachname=${v('nachname')} ort=${v('ort')} kunde=${v('kunde')} anrede=${v('anrede')} news=${news.checked?1:0} sorte=${gewaehlt} sicht=${sicht} ende`;
+stand.textContent=t;document.title='Alltag '+t.slice(7)}
+for(const e of ['input','change'])document.addEventListener(e,zeig);
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{gewaehlt=b.textContent;zeig()});
+addEventListener('scroll',zeig);addEventListener('resize',zeig);zeig();
+</script>

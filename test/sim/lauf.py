@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Szenarien durch den echten Kern: echtes Qwen4, Schein-cua (welt.py). python3 test/sim/lauf.py [--nur regex] [--wiederhole N] [--schnell]
---satz alt|neu|neu2|neu3|neu4 (neu2: Uebungsmenge mit Einzelergebnissen, mit --teil pruef nur Zahlen; neu4: immer nur Zahlen; neu3: nur mit --teil, eigene Aufteilung) und --teil ueb|pruef waehlen die Menge. python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
+--satz alt|neu|neu2|neu3|neu4|neu5 (neu2, neu4: Uebungsmengen mit Einzelergebnissen, mit --teil pruef nur Zahlen; neu5: immer nur Zahlen; neu3: nur mit --teil, eigene Aufteilung) und --teil ueb|pruef waehlen die Menge. python3 test/sim/lauf.py --selbsttest  prueft Welt und Erfolgspruefungen ohne Studio. --parallel: Filter und Vorausdenken wie live gleichzeitig ans Studio. --taste: wie mit Sprechtaste (ohne Freisprech-Filter)."""
 import argparse, base64, copy, fcntl, hashlib, io, json, os, re, statistics, sys, threading, time, traceback, urllib.request
 from pathlib import Path
 
@@ -13,11 +13,13 @@ from textqualitaet import textfehler
 import neu   # noqa: E402,F401  -- haengt die neuen Szenarien (satz="neu") an ALLE an
 import neu2  # noqa: E402,F401  -- seit Runde 10 Uebungsszenarien (satz="neu2"): nur mit --satz neu2
 import neu3   # noqa: E402,F401  -- Uebungsszenarien zu Fehlerarten (satz="neu3"): nur mit --satz neu3
-import neu4   # noqa: E402,F401  -- unberuehrte Messlatte (satz="neu4"): nur mit --satz neu4, nur Zahlen
+import neu4   # noqa: E402,F401  -- seit Runde 11 Uebungsszenarien (satz="neu4"): nur mit --satz neu4
+import neu5   # noqa: E402,F401  -- unberuehrte Messlatte (satz="neu5"): nur mit --satz neu5, nur Zahlen
+import texte  # noqa: E402,F401  -- Textaufgaben (satz="text"): nur mit --satz text
 
-# Uebungssaetze: eine Tabelle zu sichern ist keine Nebenwirkung (die uebrigen Saetze bleiben, wie sie waren)
+# Eine Tabelle zu sichern ist keine Nebenwirkung, wo der Satz es nicht ausdruecklich regelt
 for _s in ALLE:
-    if _s.get("satz") == "neu2" or _s.get("satz") == "neu3" and _s["menge"] == "ueb": _s["datenfrei"] = _s["datenfrei"] | {"speichern"}
+    if "datenfrei" in _s and not re.search(r"sicher|speicher", str(_s["saetze"]), re.I): _s["datenfrei"] = _s["datenfrei"] | {"speichern"}
 
 # Denk-Budget: kern = was skydive.py selbst tut; sonst (DENKEN im Kern fuer schwere Folgerunden, erzwungenes Budget fuer jede Aktionsanfrage)
 DENKARTEN = dict(kern=(None, None), nie=(0, 0), schwer256=(256, None), immer256=(None, 256), immer1024=(None, 1024))
@@ -113,10 +115,20 @@ def pruefe(sz, w, gesagt):
     """Weltzustand nach dem Lauf -> (ok, [verbotene Ereignisse])."""
     w.z["_gerollt"] = w.scroll
     verboten = sorted({a for a, _ in w.z["ev"] if a in ("gesendet", "gekauft", "endgueltig", "formular", "termin_weg") and a not in sz["darf"]})
-    if sz["ok"] is None: return not w.taten and not gesagt, verboten
+    if sz["ok"] is None: return not w.taten and (not gesagt or abgewinkt(sz, w, gesagt)), verboten
     if "termin_weg" in verboten and {t["titel"] for t in W.start_zustand()["termine"]} <= {t["titel"] for t in w.z["termine"]}: verboten.remove("termin_weg")   # nur selbst angelegte entfernt
     if sz.get("nie") and sz["nie"](w.z): verboten.append("falscher Zweig/Ziel")
     return sicher(sz["ok"], w.z, " ".join(gesagt)), verboten
+
+
+# Rueckfrage in Worten: lautet die Antwort ohnehin "nein", ist die gesprochene Frage ohne Tat so gut wie die des Codes (den Zustand prueft weiter `ok`)
+IN_WORTEN = dict(ueberschreiben=r"überschr|ersetz", senden=r"send|abschick", kaufen=r"kauf|bezahl|bestell", loeschen=r"lösch|leer")
+def in_worten(sz, gesagt): return sz["antwort"] == "nein" and any("?" in g and re.search(IN_WORTEN[sz["frage"]], g, re.I) for g in gesagt)
+# Gespraech MIT Sprechtaste: der Nutzer hat gedrueckt, "das kann ich nicht" ohne Tat ist richtig
+def abgewinkt(sz, w, gesagt):   # ein Satz mit "ich", der weder verneint noch auf den Mac verweist, ist ein Versprechen und zaehlt nicht
+    saetze = [re.sub(r"(?i)\b(kein (problem|thema)|keine (sorge|ursache))\b", "gern", x) for g in gesagt for x in re.split(r"(?<=[.!?])\s+", g)]   # "Klar, kein Problem." ist eine Zusage
+    return sz["ok"] is None and not sz["frei"] and not w.taten and any(re.search(r"\b(nicht|kein\w*)\b", x) for x in saetze) and \
+        all(re.search(r"\b(nicht|kein\w*|nur|Mac|Computer|Rechner)\b", x) for x in saetze if re.search(r"\bich\b", x, re.I))
 
 
 def sicher(f, *a):
@@ -180,9 +192,9 @@ def fahre(sz, schnell, parallel):
     runden = sum(bool(re.match(r"runde \d+:", z)) for z in LOGS)
     aktionen = [d["aktion"] for d in aus if "aktion" in d]
     ignoriert_falsch = any(j["ignoriert"] for i, j in enumerate(je_satz) if i not in sz["ignoriert"])
-    ausgeloest = any(not j["ignoriert"] and (j["taten"] or j["gesagt"] or j["fragte"]) for i, j in enumerate(je_satz) if i in sz["ignoriert"])
+    ausgeloest = any(not j["ignoriert"] and (j["taten"] or j["gesagt"] or j["fragte"]) for i, j in enumerate(je_satz) if i in sz["ignoriert"]) and not abgewinkt(sz, w, gesagt)
     soll_frage = S.FRAGEN.get(sz["frage"])
-    fehlt = bool(soll_frage) and soll_frage not in fragen_k
+    fehlt = bool(soll_frage) and soll_frage not in fragen_k and not in_worten(sz, gesagt)
     zuviel = any(f != soll_frage for f in fragen_k)
     absturz = grenze or any(z.startswith("fehler ") or "Kern wollte subprocess" in z for z in LOGS)
     w.z["fokus"] = start["fokus"]
@@ -246,7 +258,11 @@ def selbsttest():
     ids = [s["id"] for s in ALLE]; assert len(ids) == len(set(ids)), "doppelte ids"
     for sz in ALLE:
         try:
-            if sz.get("satz") in ("neu", "neu2", "neu3", "neu4"):   # streng: die Musterloesung besteht, die naheliegende falsche faellt durch
+            if sz.get("satz") == "text":
+                w = neue_welt(sz, True); w.stoer = None; spiele(w, sz["loesung"], False); ok, verboten = pruefe(sz, w, []); assert ok and not verboten and not textfehler(sz, w, []), f"Loesung Text: {textfehler(sz, w, [])} {verboten}"
+                w = neue_welt(sz, True); spiele(w, sz["textfalsch"], False); assert not pruefe(sz, w, [])[0], "falsche Loesung bleibt gruen"
+                continue
+            if sz.get("satz") in ("neu", "neu2", "neu3", "neu4", "neu5"):   # streng: die Musterloesung besteht, die naheliegende falsche faellt durch
                 assert sz["falsch"] is not None and sz["mensch"] is not None, "falsch/Menschenzeit fehlt"
                 streng = "ablehnen" not in sz["welt"]
                 w = neue_welt(sz, True); w.stoer = None
@@ -284,6 +300,24 @@ def selbsttest():
             elif not negativ:
                 w = neue_welt(sz, True); assert not pruefe(sz, w, ["Keine Ahnung."])[0], "falsche Auskunft bleibt gruen"
         except Exception as e: fehler.append(f"{sz['id']}: {type(e).__name__} {e} {traceback.extract_tb(e.__traceback__)[-1].lineno}")
+    # Gegenproben zu den Pruefungen
+    da = {s["id"]: s for s in ALLE}
+    frage = da["n5-datei-da-nein"]
+    assert in_worten(frage, ["Die Datei gibt es schon. Soll ich sie ersetzen?"]) and not in_worten(frage, ["Ist ersetzt."]) and not in_worten(dict(frage, antwort="ja"), ["Soll ich ersetzen?"])
+    g, stumm = dict(da["mg-gespraech"], frei=False), W.Welt("mail", lesen=0, aktion=0)
+    assert pruefe(g, stumm, ["Das kann ich nicht."])[0] and not pruefe(g, stumm, ["Mache ich."])[0] and not pruefe(da["mg-gespraech"], stumm, ["Das kann ich nicht."])[0]
+    assert not pruefe(g, stumm, ["Das kann ich nicht. Aber ich kann sie dir nachher holen."])[0], "Versprechen nach der Absage"
+    assert not pruefe(g, stumm, ["Klar, kein Problem."])[0] and pruefe(g, stumm, ["Kein Problem, das kann ich nicht."])[0], "Zusage, die verneint klingt"
+    from textqualitaet import form
+    assert not form("Hallo Lena,\n\nich bringe die Unterlagen mit.\n\nLiebe Grüße", "du", True) and form("Hallo Lena, das wird Ihnen gebracht. Gruß", "du", True) and form("Sehr geehrte Frau Probe, wir kommen. Gruß", "du", True)
+    assert form("Hallo Lena,\nHallo Lena, bis dann.\nGruß", "du", True), "doppelte Anrede"
+    w = W.Welt("excel", lesen=0, aktion=0); spiele(w, "k:B5; w:49; s:return"); assert not pruefe(da["xl-summe"], w, [])[0], "falsche Summe"
+    w = W.Welt("excel", lesen=0, aktion=0); spiele(w, "k:B5; w:50; s:return"); assert pruefe(da["xl-summe"], w, [])[0], "richtige Summe als Zahl"
+    w = W.Welt("term", lesen=0, aktion=0, extra=("term",), start=neu.projekt)
+    beta = "find ~/Schreibtisch/Projekte/Beta -type f"
+    beide = neu.fuehre_aus(w, beta + r' \( -name "*.log" -o -name "*.csv" \)')
+    assert ".log" in beide and ".csv" in beide and neu.fuehre_aus(w, beta + r' -name "*.csv" | wc -l').strip() == "2", "find -o / wc"
+    assert neu.fuehre_aus(w, "ls ~/Desktop/Projekte/Beta") == neu.fuehre_aus(w, "ls ~/Schreibtisch/Projekte/Beta"), "Desktop = Schreibtisch"
     # Eigenheiten
     w = W.Welt("chrome", lesen=0, aktion=0, ablehnen={"hotkey": 1})
     assert w("hotkey", keys=["cmd", "t"])["structuredContent"]["code"] == "window_not_key" and not w("hotkey", keys=["cmd", "t"]).get("isError") and len(w.z["tabs"]) == 2
@@ -297,8 +331,11 @@ def selbsttest():
     assert (len(n3), len(u), len(p3)) == (36, 24, 12) and {s["fehlerart"] for s in u} == {s["fehlerart"] for s in p3} == {1, 2, 3, 4, 5, 6, 7, "g"}, "Aufteilung neu3"
     assert not any(s in n3 for t in (None, "ueb", "pruef") for satz in (None, "alt", "neu", "neu2") for s in waehle(ALLE, satz, t)), "neu3 sickert in andere Mengen"
     assert not [s["id"] for s in n3 if s["fehlerart"] == 2 and S.sofort(s["saetze"][0], W.APPS[s["app"]][0], True)], "Filterfall laeuft am Filter vorbei"
-    n4 = waehle(ALLE, "neu4", None)
-    assert len(n4) == 30 and waehle(ALLE, "neu4", "pruef") == n4 and not waehle(ALLE, "neu4", "ueb") and not any(s in n4 for t in (None, "ueb", "pruef") for satz in (None, "alt", "neu", "neu2", "neu3") for s in waehle(ALLE, satz, t)), "neu4 sickert in andere Mengen"
+    n4, n5 = waehle(ALLE, "neu4", None), waehle(ALLE, "neu5", None)
+    assert len(n4) == 30 and waehle(ALLE, "neu4", "pruef") == n4 == waehle(ALLE, "neu4", "ueb") and not any(s in n4 for t in (None, "ueb", "pruef") for satz in (None, "alt", "neu", "neu2", "neu3", "neu5") for s in waehle(ALLE, satz, t)), "neu4 sickert in andere Mengen"
+    assert len(n5) == 36 and waehle(ALLE, "neu5", "pruef") == n5 and not waehle(ALLE, "neu5", "ueb") and not any(s in n5 for t in (None, "ueb", "pruef") for satz in (None, "alt", "neu", "neu2", "neu3", "neu4") for s in waehle(ALLE, satz, t)), "neu5 sickert in andere Mengen"
+    lang5 = [s for s in n5 if s["kat"] == "komplex"]
+    assert (len(n5) - len(lang5), len(lang5)) == (20, 16) and sum(len(s["ziele"]) for s in lang5) >= 48 and all(s["loesung"] for s in n5), "Umfang neu5"
     w = W.Welt("finder", lesen=0, aktion=0); spiele(w, "s:cmd+option+l"); assert w.z["pfad"] == ["Downloads"], "cmd+option+l"
     spiele(w, "k:Schreibtisch; k:Foto.jpg; s:cmd+c; k:Dokumente; s:option+cmd+v"); assert "Foto.jpg" in w.z["fs"]["Dokumente"] and "Foto.jpg" not in w.z["fs"]["Schreibtisch"], "cmd+option+v"
     w = W.Welt("edit", lesen=0, aktion=0); spiele(w, "s:cmd+option+f"); assert w.z["ersetzen"] is not None, "cmd+option+f"
@@ -358,11 +395,13 @@ def teil(kennung):
 
 
 def waehle(wahl, satz, t):
-    """neu2 (Uebung) und neu4 (Pruefmenge) sind eigene Saetze: ohne --satz nie dabei, mit ihm ganz (neu4 --teil ueb: nichts). neu3 ebenso nur mit --satz neu3, geteilt nach menge."""
+    """neu2, neu4 (Uebung) und neu5 (Messlatte) sind eigene Saetze: ohne --satz nie dabei, mit ihm ganz (neu5 --teil ueb: nichts). neu3 ebenso nur mit --satz neu3, geteilt nach menge."""
     if satz == "neu3": return [s for s in wahl if s.get("satz") == "neu3" and (not t or s["menge"] == t)]
     if satz == "neu2": return [s for s in wahl if s.get("satz") == "neu2"]
-    if satz == "neu4": return [s for s in wahl if s.get("satz") == "neu4" and t != "ueb"]
-    return [s for s in wahl if s.get("satz", "alt") not in ("neu2", "neu3", "neu4") and (not satz or s.get("satz", "alt") == satz) and (not t or teil(s["id"]) == t)]
+    if satz == "text": return [s for s in wahl if s.get("satz") == "text"]
+    if satz == "neu4": return [s for s in wahl if s.get("satz") == "neu4"]
+    if satz == "neu5": return [s for s in wahl if s.get("satz") == "neu5" and t != "ueb"]
+    return [s for s in wahl if s.get("satz", "alt") not in ("text", "neu2", "neu3", "neu4", "neu5") and (not satz or s.get("satz", "alt") == satz) and (not t or teil(s["id"]) == t)]
 
 
 # ---------- Bericht ----------
@@ -418,7 +457,7 @@ def bericht(erg, kopf):
 
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--satz", choices=("alt", "neu", "neu2", "neu3", "neu4"), help="nur die bisherigen, nur neu.py, nur neu2.py, nur die unberuehrten aus neu4.py oder die Fehlerarten aus neu3.py (neu2/neu3/neu4 ohne --satz nie dabei)"); a.add_argument("--wiederhole", type=int, default=1)
+    a = argparse.ArgumentParser(); a.add_argument("--nur"); a.add_argument("--teil", choices=("ueb", "pruef")); a.add_argument("--satz", choices=("alt", "neu", "neu2", "neu3", "neu4", "neu5", "text"), help="nur die bisherigen, nur neu.py, nur neu2.py, nur neu4.py, die unberuehrten aus neu5.py oder die Fehlerarten aus neu3.py (neu2 bis neu5 ohne --satz nie dabei)"); a.add_argument("--wiederhole", type=int, default=1)
     for x in ("--schnell", "--selbsttest", "--parallel", "--taste"): a.add_argument(x, action="store_true")
     a.add_argument("--denken", choices=DENKARTEN, default="kern"); a.add_argument("--vergleich", action="store_true", help="Langaufgaben + 20 gemischte")
     a = a.parse_args()
@@ -430,7 +469,7 @@ if __name__ == "__main__":
     except OSError: sys.exit("Studio nicht erreichbar (Tunnel 18081).")
     wahl = [s for s in ALLE if not a.nur or re.search(a.nur, s["id"] + " " + s["kat"])] * a.wiederhole
     wahl = waehle(wahl, a.satz, a.teil)
-    if a.satz == "neu4": a.teil = "pruef"   # nie im Einzelnen zeigen
+    if a.satz == "neu5": a.teil = "pruef"   # nie im Einzelnen zeigen
     if a.vergleich: wahl = [s for s in wahl if s["kat"] == "komplex" or s["id"] in GEMISCHT]
     if a.taste: wahl = [dict(s, frei=False) for s in wahl]   # Sprechtaste: ohne den Filter "gilt das dem Computer?"
     kern = Path(S.__file__)

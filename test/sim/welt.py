@@ -600,7 +600,8 @@ class Welt:
                     if not foto: return ok()
                     return dict(structuredContent=dict(screenshot_width=foto[1][0], screenshot_height=foto[1][1]), content=[dict(type="image", data=base64.b64encode(foto[0]).decode())])
                 return dict(structuredContent=dict(screenshot_width=600, screenshot_height=400), content=[dict(type="image", data=base64.b64encode(zeichne()).decode())])
-            if app != s.z["app"]: return ok(elements=[])
+            if app != s.z["app"]:   # ein Fenster im Hintergrund: nur die Tab-Leiste des Browsers (cua liest sie auch dort)
+                return ok(elements=[dict(element_index=i, element_token=f"h{i}", role="AXRadioButton", subrole="AXTabButton", label=SEITEN[t["seite"]]) for i, t in enumerate(s.z["tabs"])] if app == "chrome" else [])
             return ok(elements=s.baum()[1])
         if werkzeug == "clipboard_read": return ok(text=s.z["zwischen"])
         s.t_erste = s.t_erste or time.time()   # Beginn der ersten Aktion: die Schein-Wartezeit zaehlt nicht zu "erste Aktion"

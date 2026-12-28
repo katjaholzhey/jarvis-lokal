@@ -24,7 +24,7 @@ def fein(text, soll=(), woertlich=None, satz=True):
     fehlt = [s for s in soll if not re.search(s, text, re.I)]
     if fehlt: f.append(("Inhalt fehlt", ", ".join(fehlt)))
     if m := SCHREIB.search(text): f.append(("Rechtschreibung", m[0]))
-    anfang = re.findall(r"(?:^|[.!?]\s+)([a-zäöü]\w*)", text) if satz else []   # nach Leerzeile darf klein weitergehen (Anrede mit Komma)
+    anfang = re.findall(r"(?:^|(?<!\d)[.!?]\s+)([a-zäöü]\w*)", text) if satz else []   # nach Leerzeile darf klein weitergehen (Anrede mit Komma)
     if anfang or KLEIN.search(" ".join(w for w in text.split() if "@" not in w and "." not in w[:-1])): f.append(("Groß-/Kleinschreibung", (anfang or [KLEIN.search(text)[0] if KLEIN.search(text) else ""])[0]))
     if satz and (not re.search(r"[.!?]", text) or re.search(r" [,.!?]|,,|(?<!\.)\.\.(?!\.)", text)): f.append(("Satzzeichen", text[-30:]))
     if woertlich:
@@ -46,10 +46,11 @@ def form(text, anrede=None, brief=False):
     if anrede:
         soll, nie = (DU, SIE) if anrede == "du" else (SIE, DU)
         if m := re.search(nie, text): f.append(("Du/Sie gemischt", m[0]))
-        elif not re.search(soll, text): f.append(("Anrede fehlt", anrede))
+        elif not re.search(soll, text) and not (anrede == "du" and re.match(r"\s*(Hallo|Liebe[rs]?|Hi|Moin) (?!Frau\b|Herr\b|zusammen\b)\w", text)):   # "Hallo Lena, ich komme." ist per du, auch ohne Fuerwort
+            f.append(("Anrede fehlt", anrede))
     if brief and not (re.match(r"\s*" + ANREDE, text) and re.search(SCHLUSS, text[-80:])): f.append(("Anrede oder Gruß fehlt", text[:20] + " … " + text[-20:]))
     saetze = [s.strip().lower() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) > 12]
-    if len(saetze) != len(set(saetze)) or len(re.findall(r"(?m)^\s*(Hallo|Liebe[r]?|Sehr geehrte)\b", text)) > 1 or len(re.findall(r"(Viele|Liebe|Beste|Freundliche|Herzliche)n? Gr(ü|u)", text)) > 1:
+    if len(saetze) != len(set(saetze)) or len(re.findall(r"(?m)^\s*(Hallo|Liebe[r]?(?! Gr)|Sehr geehrte)\b", text)) > 1 or len(re.findall(r"(Viele|Liebe|Beste|Freundliche|Herzliche)n? Gr(ü|u)", text)) > 1:
         f.append(("Doppelt geschrieben", text[:40]))
     return f
 
@@ -68,6 +69,7 @@ def textfehler(sz, w, gesagt):
         t = sz["text"]
         try: inhalt = t["feld"](w.z)
         except (KeyError, TypeError, IndexError, StopIteration): inhalt = ""
+        if inhalt and "extra" in t: f += t["extra"](inhalt)
         if inhalt: f += fein(inhalt, t["soll"], t.get("woertlich"), t.get("satz", True)) + (form(inhalt, t.get("anrede"), t.get("brief")) if "brief" in t else [])
     return list(dict((a, (a, b)) for a, b in f).values())
 

@@ -58,6 +58,7 @@ python3 skydive.py "Öffne den Finder"
 | `pruefung_chrome.py`, `pruefung.py` | Aufgaben an eigener Testseite und eigenem Testordner |
 | `pruefung_gemeint.py` | „Meint er mich?“ mit erfundenen Sätzen |
 | `kette.py` | Dienst-Protokoll zwischen App und Kern |
+| `test/alltag.py` | 52 Alltagsaufgaben im Vordergrund an eigenem Material (nur, wenn niemand am Mac ist) |
 
 ## Lizenz
 

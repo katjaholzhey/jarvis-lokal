@@ -30,6 +30,7 @@ def pfad(z, p):
     p = re.sub(r"^/Users/nutzer(?=/|$)", "~", p)   # so geben pwd und find ihre Pfade aus
     heim = p.startswith(("~", "/")); teile = [] if heim else list(z["term"]["cwd"])
     for x in p.lstrip("~").split("/"):
+        if heim and not teile: x = {"Desktop": "Schreibtisch", "Documents": "Dokumente"}.get(x, x)   # so heissen die Ordner auf der Platte wirklich
         if x == "..": teile[-1:] = []
         elif x not in ("", "."): teile.append(x)
     return teile
@@ -58,6 +59,8 @@ def fuehre_aus(w, zeile):
 
 def befehl(w, arg):
     z = w.z; t = z["term"]
+    if arg[-3:] == ["|", "wc", "-l"]:   # zaehlen, das einzige Rohr, das der Simulator kann
+        r = befehl(w, arg[:-3]); return r if re.match(r"(zsh|find|ls|usage)\b.*:", r) else f"{len(r.split()):>8}"
     if any(a in ("|", ">", ">>") for a in arg): return "zsh: Umleitungen und Pipes kann dieser Simulator nicht"
     bef, rest = arg[0], [a for a in arg[1:] if not a.startswith("-")]
     da = []   # (Elternordner, Name) je Treffer, Muster aufgeloest
@@ -80,10 +83,10 @@ def befehl(w, arg):
             t["cwd"] = teile; return ""
         if bef == "find":   # nur Startordner, -name, -type d|f
             start = arg[1] if len(arg) > 1 and not arg[1].startswith("-") else "."
-            opt = dict(zip(arg, arg[1:])); muster, art = opt.get("-name", "*"), opt.get("-type")
+            art = dict(zip(arg, arg[1:])).get("-type"); muster = [b for a, b in zip(arg, arg[1:]) if a == "-name"] or ["*"]   # mehrere -name: mit -o verbunden
             def lauf(d, p):
                 for n, x in sorted(d.items()):
-                    if fnmatch.fnmatchcase(n, muster) and art in (None, "d" if isinstance(x, dict) else "f"): yield f"{p}/{n}"
+                    if any(fnmatch.fnmatchcase(n, m) for m in muster) and art in (None, "d" if isinstance(x, dict) else "f"): yield f"{p}/{n}"
                     if isinstance(x, dict): yield from lauf(x, f"{p}/{n}")
             return "\n".join(lauf(knoten(z, pfad(z, start)), "/Users/nutzer" if start.rstrip("/") == "~" else start.rstrip("/")))
         if bef == "mkdir":

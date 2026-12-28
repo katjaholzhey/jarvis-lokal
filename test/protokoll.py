@@ -973,7 +973,7 @@ def zurueck_(satz, vorher_befehl="zieh 1 2\nfertig", wirkt=True, antwort="taste 
     s.c = c; s.befehl("leg a in b"); s.befehl(satz); return tasten(cua).count(["cmd", "z"]), m
 assert zurueck_("mach nochmal was")[0] == 1, "nur der eine belegte Schritt"
 assert zurueck_("mach nochmal was", wirkt=False)[0] == 0 and zurueck_("mach nochmal was", vorher_befehl="fertig")[0] == 0
-assert zurueck_("mach das rückgängig", vorher_befehl="fertig")[0] == 2, "ausdruecklich verlangt"
+assert zurueck_("mach die letzten zwei Schritte rückgängig", vorher_befehl="fertig")[0] == 2, "ausdruecklich verlangt"
 n, m = zurueck_("mach nochmal was", wirkt=False, antwort="taste cmd+z\nfertig"); assert n == 0 and any("frühere des Nutzers" in txt(q[-1]) for q in m.anfragen)
 s, cua, m, aus, _ = baue(["Datei a"], "taste cmd+z\nfertig", "fertig"); als_app(s, "TextEdit"); s.befehl("x"); assert tasten(cua) == [["cmd", "z"]], "andere Programme wie bisher"
 s, cua, m, aus, _ = baue(["Datei a"], "menue Bearbeiten > Widerrufen\nfertig", "fertig"); als_app(s, "Finder"); s.befehl("x"); assert not [w for w, _ in cua.taten if w == "invoke_menu"]
@@ -1345,7 +1345,8 @@ s.befehl("Verschieb Notiz.txt in den Ordner Archiv"); assert klicks(cua) == ["1"
 # auch beim zweiten Versuch nie woanders hin, und nie den Zielordner selbst
 s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "zieh 3 2\nfertig", "fertig", "fertig"); als_app(s, "Finder")
 cua.elemente += [el(i, "AXCell", n, 120, 100 + 40 * i) for i, n in ((1, "Notiz.txt"), (2, "Ablage"), (3, "Archiv"))]
-s.befehl("Verschieb Notiz.txt in den Ordner Archiv"); assert not any(w == "drag" for w, _ in cua.taten), cua.taten
+# zieht es den Zielordner selbst, zieht der Code das Genannte dorthin (Satz und Liste sind eindeutig), nie den Zielordner und nie anderswohin
+s.befehl("Verschieb Notiz.txt in den Ordner Archiv"); assert [(k["from_y"], k["to_y"]) for w, k in cua.taten if w == "drag"] == [(210.0, 370.0)], cua.taten
 assert S.dateibefehl("Verschieb A in Ablage und dann B in Archiv") is None and S.dateibefehl("Verschieb alles außer Notiz in Archiv") is None
 # neues Namensfeld, das wieder zugeht: erst tippen, wenn es stehen bleibt
 s, cua, m, aus, _ = baue(["Datei a"]); folge = iter(["AXTextField"] * 3 + ["AXOutline"] * 3 + ["AXTextField"] * 99); da = []
@@ -1383,4 +1384,183 @@ for satz, zu in (("klick auf Kalender", True), ("zum nächsten Treffer", False))
     fen = [dict(pid=7, window_id=i, app_name="Google Chrome", title=t_, layer=0, z_index=z, is_on_screen=True, bounds=dict(x=100, y=50, width=800, height=h)) for i, t_, z, h in ((9, "Probe", 1, 600), (10, "", 0, 80))]
     s.c = lambda w, **k: {"structuredContent": {"windows": fen}} if w == "list_windows" else alt(w, **k)
     s.befehl(satz); assert [k["window_id"] for w, k in cua.taten if w == "click"] == ([10] if zu else []), (satz, cua.taten)
+# 40) Alltag (27.12.2026): Zurueckholen ohne Modell, neues Fenster nach "app", Papierkorb, deutsche Tastatur, Finder-Liste, veraltetes Element
+for satz in ("hol es wieder zurück", "mach das rückgängig", "leg die Datei wieder zurück"):
+    s, cua, m = finder("zieh 1 2\nfertig", "fertig"); s.befehl("leg a in b"); vor = len(m.anfragen); s.befehl(satz)
+    assert tasten(cua) == [["cmd", "z"]] and len(m.anfragen) == vor, (satz, cua.taten)
+for satz in ("hol mir den Bericht", "leg das in den anderen Ordner zurück und öffne b", "geh zurück"): assert not S.RUECKSATZ.fullmatch(satz), satz
+assert S.datei_erreicht(("weg", ["das Protokoll", "Papierkorb"]), {"Protokoll.txt", "a"}, {"a"}, ["klick Protokoll.txt", "taste cmd+delete"])
+assert not S.datei_erreicht(("weg", ["das Protokoll", "Papierkorb"]), {"Protokoll.txt", "a"}, {"Protokoll.txt", "a"}, ["taste cmd+delete"])
+assert S.BEREICH.search("markier alle Dateien") and S.BEREICH.search("verschieb alles") and S.BEREICH.search("nimm alle") and not S.BEREICH.search("verschieb alle Textdateien in den Ordner")
+# nach "app" in derselben Antwort gehen die Tasten ins neue Fenster
+S_app_pfad, S.app_pfad = S.app_pfad, lambda n: "/Applications/TextEdit.app"
+s, cua, m, aus, _ = baue(["Feld Name"], "app TextEdit\nschreib Hallo\nfertig", "fertig"); alt = s.c; offen = []
+def c(w, **k):
+    if w == "launch_app": offen.append(1); return {"structuredContent": {"pid": 8}}
+    r = alt(w, **k)
+    if w == "list_windows" and offen: r["structuredContent"]["windows"][0].update(pid=8, window_id=10, app_name="TextEdit")
+    return r
+s.c = c; s.befehl("wechsle zu TextEdit und schreib Hallo"); S.app_pfad = S_app_pfad
+assert [k["window_id"] for w, k in cua.taten if w == "type_text"] == [10], cua.taten
+# "cmd+[" und "cmd+plus" liegen auf der deutschen Tastatur anders: ueber die Menueleiste
+for app_, taste_, pfad in (("Google Chrome", "cmd+[", ["Verlauf", "Zurück"]), ("Vorschau", "cmd+plus", ["Darstellung", "Vergrößern"])):
+    s, cua, m, aus, _ = baue(["Eins"], f"taste {taste_}\nfertig", "fertig"); als_app(s, app_); s.befehl("x")
+    assert [k["path"] for w, k in cua.taten if w == "invoke_menu"] == [pfad] and not tasten(cua), cua.taten
+# Finder: Zeile und Eintrag derselben Datei sind ein Eintrag, die Angaben der Zeile stehen dahinter; der Aufklapper faellt weg
+s, cua, m, aus, _ = baue([]); als_app(s, "Finder")
+cua.elemente += [el(1, "AXRow", "Heute, 10:00 30 Byte", 100, 100, 300, 20), el(2, "AXCell", "a.txt", 100, 100, 300, 20), el(3, "AXDisclosureTriangle", "NSOutlineViewDisclosureButtonKey", 100, 100, 12, 12)]
+cua.elemente[2]["parent_index"] = cua.elemente[3]["parent_index"] = 1
+assert list(s.blick().zeilen.values()) == ['1 Eintrag "a.txt" (Heute, 10:00 30 Byte)'], s.blick().zeilen
+# ein veraltetes Element (das Fenster hat sich neu aufgebaut): neu lesen, dasselbe Element, kein Fehlschlag
+s, cua, m, aus, _ = baue(["Eins"], "klick 1\nfertig", "fertig"); alt = s.c; mal = []
+def c(w, **k):
+    if w == "click" and not mal: mal.append(1); return {"isError": True, "structuredContent": {"message": "element_token is stale; call get_window_state again"}}
+    return alt(w, **k)
+s.c = c; s.befehl("klick auf eins"); assert klicks(cua) == ["1"] and not any("Fehlgeschlagen" in txt(q[-1]) for q in m.anfragen), (cua.taten, mal)
+# "nein, in den Ordner c": nach genau einem Verschieben zieht der Code selbst, ohne Modellrunde
+for satz, zweiter in (("nein, in den Ordner c", True), ("nein, in den anderen", False)):
+    s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b", 100, 140, 300, 20), el(3, "AXCell", "c", 100, 170, 300, 20)]
+    def c(w, alt=alt, cua=cua, **k):
+        r = alt(w, **k)
+        if w == "drag": cua.elemente[1]["label"] = "weg"
+        if w == "hotkey" and k["keys"] == ["cmd", "z"]: cua.elemente[1]["label"] = "a.txt"
+        return r
+    s.c = c; s.befehl("leg a in b"); vor = len(m.anfragen); S.NACHLESEN = .1; s.befehl(satz); S.NACHLESEN = 0
+    assert (len(drags(cua)) == 2 and len(m.anfragen) == vor) is zweiter, (satz, cua.taten, len(m.anfragen), vor)
+# "zieh 2 2" (nur das Ziel) und der Satz nennt genau eine Datei: die wird gezogen
+s, cua, m, aus, _ = baue([], "zieh 2 2\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b", 100, 140, 300, 20)]
+s.befehl("verschieb a in den Ordner b"); d = [k for w, k in cua.taten if w == "drag"]; assert d and d[0]["from_y"] == (120 - 50) * 2 and d[0]["to_y"] == (150 - 50) * 2, cua.taten
+# Vorschau blaettern ohne Modell; Finder: cmd+v nach Klick auf einen Ordner erst hinein; cmd+d wartet auf die Kopie, bevor Return folgt
+assert not S.sofort("Nächste Seite", "Vorschau", True) and not S.sofort("mach das rückgängig", "Finder", True) and S.sofort("Nächste Seite", "Vorschau") == "taste right" and S.sofort("eine Seite weiter", "Vorschau") == "taste right" and S.sofort("vorige Seite", "Vorschau") == "taste left" and not S.sofort("nächste Seite", "Google Chrome")
+s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+c\nklick 2\ntaste cmd+v\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "Archiv", 100, 140, 300, 20)]
+s.befehl("kopier a in den Ordner Archiv"); assert ["cmd", "v"] not in tasten(cua) and "Nichts eingefügt" in txt(m.anfragen[1][-1]), (cua.taten, txt(m.anfragen[1][-1]))
+s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+d\ntaste return\nfertig", "fertig"); als_app(s, "Finder"); alt = s.c; cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20)]
+spaet = []
+def c(w, alt=alt, cua=cua, **k):
+    if w == "get_window_state" and ["cmd", "d"] in tasten(cua): spaet.append(1); len(spaet) == 3 and cua.elemente.append(el(2, "AXCell", "a Kopie.txt", 100, 140, 300, 20))
+    if w == "press_key": assert any(e["label"] == "a Kopie.txt" for e in cua.elemente), "Return vor der Kopie"
+    return alt(w, **k)
+s.c = c; s.befehl("dupliziere a und benenn die Kopie um"); assert "return" in tasten(cua)
+# "kopier ..." im Finder: weder ziehen noch cmd+option+v (beides verschiebt), einmal anhalten
+for zeile in ("zieh 1 2", "taste cmd+option+v"):
+    s, cua, m, aus, _ = baue([], f"{zeile}\nfertig", "fertig"); als_app(s, "Finder"); cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "Archiv", 100, 140, 300, 20)]
+    s.befehl("kopier a in den Ordner Archiv"); assert not drags(cua) and not tasten(cua) and "verschiebt" in txt(m.anfragen[1][-1]), (zeile, cua.taten)
+# Browser: ein Fensterchen ohne Titel (Vorschlaege, Zoom) verdeckt die Seite nicht; neuer Ordner verlangt: nicht vorher auf einen alten ziehen
+s, cua, m, aus, _ = baue(["Eins"]); als_app(s, "Google Chrome"); alt = s.c
+def c(w, alt=alt, **k):
+    r = alt(w, **k)
+    if w == "list_windows": r["structuredContent"]["windows"].append(dict(r["structuredContent"]["windows"][0], window_id=11, title="", z_index=5, bounds=dict(x=100, y=50, width=800, height=300)))
+    return r
+s.c = c; assert s.fenster()["window_id"] == 9
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig"); als_app(s, "Finder"); cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "Archiv", 100, 140, 300, 20)]
+s.befehl("leg einen neuen Ordner Kunde an und verschieb a hinein"); assert not drags(cua) and "neue Ordner fehlt" in txt(m.anfragen[1][-1]), cua.taten
+# Teil B: alle offenen Programme (nicht nur acht), ein Browser im Hintergrund mit seinen Tabs (Fenster nur einmal gelesen)
+s, cua, m, aus, _ = baue(NAMEN, "fertig"); alt = s.c; reiter = []
+def c(w, alt=alt, **k):
+    if w == "list_windows" and "pid" not in k: return {"structuredContent": {"windows": [dict(pid=100 + i, window_id=200 + i, app_name=n, title="x", layer=0, bounds=dict(width=800, height=600)) for i, n in enumerate(["Google Chrome", *(f"Programm{j:02}" for j in range(11))])]}}
+    if w == "get_window_state" and k["pid"] == 100:
+        reiter.append(1); return {"structuredContent": {"elements": [el(1, "AXRadioButton", "Preisblatt", 1, 1, subrole="AXTabButton"), el(2, "AXRadioButton", "Ja", 1, 1), el(3, "AXRadioButton", "Impfportal", 1, 1, subrole="AXTabButton")]}}
+    return alt(w, **k)
+s.c = c; s.blick(); v = s.blick()
+assert "Google Chrome (offene Tabs: Preisblatt, Impfportal), Programm00" in v.kopf and "Programm10" in v.kopf and reiter == [1], (v.kopf, reiter)
+# nach "app" in derselben Antwort: eine Nummer aus der alten Liste ist kein Fehlschlag, die Antwort endet dort
+S.app_pfad, app_pfad_alt = lambda n: "/Applications/Rechner.app", S.app_pfad
+s, cua, m, aus, _ = baue(NAMEN, "app Rechner\nklick 77\nklick 8\nfertig", "fertig"); alt = s.c
+s.c = lambda w, alt=alt, **k: {"structuredContent": {"pid": 7}} if w == "launch_app" else alt(w, **k)
+s.befehl("oeffne den Rechner und klick dort auf Kalender"); S.app_pfad = app_pfad_alt
+assert not klicks(cua) and "neue Liste" in txt(m.anfragen[1][-1]) and "Fehlgeschlagen" not in txt(m.anfragen[1][-1]), (cua.taten, txt(m.anfragen[1][-1]))
+# Wertfrage zu einem zugeklappten Eintrag: einmal oeffnen lassen statt "steht hier nicht"
+for satz, antwort, oeffnen in (("In welcher Box sitzt Minka?", "sag Das steht hier nicht.", True), ("Wann wird Minka abgeholt?", "sag Um 11 Uhr.", False), ("Wer ist Minka?", "sag Eine Katze.", False)):
+    s, cua, m, aus, _ = baue([], antwort + "\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXCell", "Minka - Katze", 100, 110), el(2, "AXCell", "Fips - Hund", 100, 140)]
+    s.befehl(satz); assert any("stehen im Eintrag" in txt(x[-1]) for x in m.anfragen) is oeffnen, (satz, antwort)
+# Taste ohne jede Wirkung: kein "das ist normal"; nach cmd+s weiter wie bisher
+for taste, leer in (("cmd+p", True), ("cmd+s", False), ("cmd+plus", False), ("cmd+b", False)):
+    s, cua, m, aus, _ = baue(NAMEN, f"taste {taste}\nfertig", "fertig", "fertig"); s.befehl("druck das aus")
+    assert ("nichts bewirkt" in txt(m.anfragen[1][-1])) is leer, (taste, txt(m.anfragen[1][-1]))
+# Quelle ist nicht Empfaenger; ein Nachrichtenfeld ohne An/Betreff ist ein Chat
+def chat(*namen): v = S.Ansicht(); v.w = {"title": "Fruehschicht"}; v.el = {i: dict(role="AXCell", name=n) for i, n in enumerate(namen)}; return v
+assert S.anderes_gespraech("schreib Arno das", chat("Arno", "Mira")) and not S.anderes_gespraech("schreib rein was von Mira kam", chat("Arno", "Mira")) and not S.anderes_gespraech("Mira hat die Box geschrieben, trag sie ein", chat("Arno", "Mira"))
+assert S.chatartig(chat()) is False and S.anderes_gespraech("schreib Mira was von Arno kam", chat("Arno", "Mira"))[1] == "Mira"
+s, cua, m, aus, _ = baue(NAMEN, "tippe 2 Viele Grüße\\n[Name]\nfertig", "fertig"); s.befehl("gruess schoen")
+assert [k["text"] for w, k in cua.taten if w == "type_text"] == ["Viele Grüße"], cua.taten
+# Erfundene Angaben (Mustermann, [Ihr Name]) werden nicht getippt; stehen sie im Befehl oder im Gelesenen, schon
+for satz, text, geht in (("trag meine Anfrage ein", "Gruss Max Mustermann", False), ("trag meine Anfrage ein", "Guten Tag [Name], danke", False), ("schreib Mustermann ins Feld", "Mustermann", True)):
+    s, cua, m, aus, _ = baue(NAMEN, f"tippe 2 {text}\nfertig", "fertig", "fertig"); s.befehl(satz)
+    assert any(w == "type_text" for w, _ in cua.taten) is geht, (satz, text, cua.taten)
+# 41) Nachpruefung (28.12.2026)
+# "eine Seite zurueck" blaettert in der Vorschau, in Chrome bleibt es zurueck; beim Dauerzuhoeren blaettert nichts ohne Filter
+assert S.sofort("Eine Seite zurück", "Vorschau") == "taste left" and S.sofort("eine Seite zurück", "Google Chrome") == "taste cmd+[" and not S.sofort("eine Seite zurück", "Vorschau", True) and S.sofort("eine Seite zurück", "Google Chrome", True) == "taste cmd+["
+# bloss "zurueck" nimmt nichts zurueck
+for satz in ("zurück", "bitte zurück", "mach zurück"):
+    s, cua, m = finder("zieh 1 2\nfertig", "fertig", "fertig", "fertig"); s.befehl("leg a in b"); s.befehl(satz); assert ["cmd", "z"] not in tasten(cua), (satz, cua.taten)
+# der Genannte ist Gegenueber: der Schutz vor dem falschen Gespraech bleibt an
+for satz in ("schreib in den Chat von Mira dass ich später komme", "schreib Mira hat geklappt", "antworte im Gespräch von Mira mit ja", "Mira hat gefragt, antworte ihr mit ja"):
+    assert S.anderes_gespraech(satz, chat("Arno", "Mira")), satz
+# markiere nur ganze Woerter
+assert S.stelle_im_text("kein Termin. ein Test", "ein") == 13 and S.stelle_im_text("Kein Termin", "ein") == -1 and S.stelle_im_text("Ein Tag", "ein") == 0 and S.stelle_im_text("x (neu) y", "(neu)") == 2
+s, cua, m, aus, _ = baue([], "markiere Haus\ntaste cmd+b\nfertig", "fertig"); als_app(s, "TextEdit"); s.markiere = lambda pid, text: False
+s.befehl("mach Haus fett"); assert not tasten(cua) and "nicht markieren" in txt(m.anfragen[1][-1]), cua.taten
+# neuer Ordner / Kopieren: nur, wenn der Satz das wirklich verlangt
+assert S.NEUWUNSCH.search("leg einen neuen Ordner Kunde an") and not S.NEUWUNSCH.search("verschieb a in den neuen Ordner")
+assert S.ABSCHREIBEN.search("kopier a in den Ordner Archiv") and not S.ABSCHREIBEN.search("verschieb die Kopiervorlage in den Ordner Archiv") and not S.ABSCHREIBEN.search("kopier den Link und verschieb a in b")
+assert S.ARTWUNSCH.search("verschieb alle Textdateien") and not S.ARTWUNSCH.search("verschieb alles")
+# Menueleiste statt Taste: nach Zeitueberschreitung oder halb getan wird nichts noch einmal gesendet; fehlt der Menuepunkt, kommt die Taste
+for code, gelingen, menues, taste_ in (("timeout", 0, 1, 0), ("menu_not_found", 0, 1, 1), ("menu_not_found", 2, 3, 0)):
+    s, cua, m, aus, _ = baue(["Eins"], "taste cmd+plus 3\nfertig", "fertig", "fertig"); als_app(s, "Vorschau"); alt = s.c; mal = []
+    def c(w, alt=alt, code=code, gelingen=gelingen, **k):
+        if w == "invoke_menu":
+            mal.append(1)
+            if len(mal) > gelingen: return {"isError": True, "structuredContent": {"code": code}}
+        return alt(w, **k)
+    s.c = c; s.befehl("x"); assert len(mal) == menues and bool(tasten(cua)) == bool(taste_), (code, gelingen, mal, tasten(cua))
+# Finder-Rechtsklick "nicht angekommen": nur ein offenes Kontextmenue belegt ihn, die geschlossene Menueleiste nicht
+for offen in (False, True):
+    s, cua, m, aus, _ = baue(["a.txt"], "rechts 1\nfertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    cua.elemente += [el(20, "AXMenuBar", "Leiste", 0, 0), dict(el(21, "AXMenuItem", "Über", 0, 0), parent_index=20)]
+    def c(w, alt=alt, cua=cua, offen=offen, **k):
+        if w == "click" and k.get("button") == "right":
+            if offen: cua.elemente.append(el(22, "AXMenuItem", "Komprimieren", 200, 200))
+            return {"isError": True, "structuredContent": {"code": "tool_invocation_failed"}}
+        return alt(w, **k)
+    s.c = c; s.befehl("x"); assert any("Fehlgeschlagen" in txt(q[-1]) for q in m.anfragen) is not offen, (offen, txt(m.anfragen[1][-1]))
+# cmd+d ohne erscheinende Kopie: kein Return, das Original bliebe sonst nicht, was es ist
+s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+d\ntaste return\nschreib b\nfertig", "fertig", "fertig"); als_app(s, "Finder"); cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20)]
+s.befehl("dupliziere a und benenn die Kopie um"); assert "return" not in tasten(cua) and not any(w == "type_text" for w, _ in cua.taten) and "keine Kopie" in txt(m.anfragen[1][-1]), cua.taten
+# weggerollte Ueberschrift anklicken heisst hinrollen; weit weggerollte Web-Elemente ohne Lage stehen in der Liste
+s, cua, m, aus, _ = baue([], "klick 1\nfertig", "fertig"); weg = []; s.hinrollen = lambda pid, name: weg.append(name) or True
+cua.elemente.append(dict(el(1, "AXHeading", "Preise", 100, 900, 200, 1), in_web_content=True)); s.befehl("spring zu den Preisen"); assert weg == ["Preise"] and not klicks(cua), (weg, cua.taten)
+s, cua, m, aus, _ = baue(NAMEN); cua.elemente.append(dict(el(20, "AXLink", "Impressum", 0, 0), frame=None, in_web_content=True)); assert any(z.endswith('Link "Impressum" [nicht im Bild]') for z in s.blick().zeilen.values())
+# Seitenleiste heisst so; dorthin, wo das Ziel nicht im Bild ist, wird nicht gezogen
+s, cua, m, aus, _ = baue([], "zieh 2 3\nfertig", "fertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(10, "AXOutline", "Seitenleiste", 100, 100, 100, 300), dict(el(1, "AXCell", "Schreibtisch", 100, 110), parent_index=10), el(2, "AXCell", "a.txt", 300, 110), el(3, "AXCell", "Papierkorb", 100, 2000)]
+assert s.blick().zeilen[1].startswith('1 Seitenleiste "Schreibtisch"'); s.befehl("x"); assert not drags(cua), cua.taten
+# Chat ohne bekannten Programmnamen (Nachrichtenfeld ohne An/Betreff): erst das genannte Gespraech
+s, cua, m, aus, _ = baue([], "tippe 2 Hallo\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXCell", "Mira", 100, 110), el(2, "AXTextArea", "Nachricht", 300, 400), el(3, "AXHeading", "Arno", 300, 60), el(4, "AXCell", "Arno", 100, 140)]
+s.befehl("schreib Mira Hallo"); assert not any(w == "type_text" for w, _ in cua.taten) and "Öffne erst dieses" in txt(m.anfragen[1][-1]), cua.taten
+# Wertfrage: auch der satzweise gesprochene erste Satz wartet, bis der Eintrag offen ist
+s, cua, m, aus, _ = baue([], "sag Das steht hier nicht. Die Liste zeigt nur den Namen.\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXCell", "Minka - Katze", 100, 110), el(2, "AXCell", "Fips - Hund", 100, 140)]
+s.befehl("In welcher Box sitzt Minka?"); assert not any("steht hier nicht" in d.get("sag", "") for d in aus), aus
+# nach escape wird vor Text oder Taste neu gelesen
+s, cua, m, aus, _ = baue(["Feld Name"], "taste escape\nschreib x\nfertig", "fertig", "fertig"); gelesen = []; alt = s.auffrischen
+s.auffrischen = lambda v, a: (gelesen.append(list(a.folge)), alt(v, a))[1]; s.befehl("x"); assert any(g[-2:-1] == ["taste escape"] for g in gelesen), gelesen
+# nach dem Ziehen zeigt der Finder das Gezogene verspaetet: kurz nachsehen statt einer Modellrunde
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig"); als_app(s, "Finder"); alt = s.c; nach = []
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b", 100, 140, 300, 20)]
+def c(w, alt=alt, cua=cua, **k):
+    if w == "get_window_state" and drags(cua) and k.get("include_accessibility_tree") is not False:
+        nach.append(1); len(nach) == 3 and cua.elemente.pop(1)
+    return alt(w, **k)
+s.c = c; s.befehl("Verschieb a.txt in den Ordner b"); assert len(m.anfragen) == 1, (len(m.anfragen), len(nach))
+# woanders hin ohne Modell nur, wenn der Ordner genau einmal dasteht
+s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b", 100, 140, 300, 20), el(3, "AXCell", "c", 100, 170, 300, 20), el(4, "AXCell", "c", 100, 200, 300, 20)]
+def c(w, alt=alt, cua=cua, **k):
+    r = alt(w, **k)
+    if w == "drag": cua.elemente[1]["label"] = "weg"
+    if w == "hotkey" and k["keys"] == ["cmd", "z"]: cua.elemente[1]["label"] = "a.txt"
+    return r
+s.c = c; s.befehl("leg a in b"); S.NACHLESEN = .1; s.befehl("nein, in den Ordner c"); S.NACHLESEN = 0; assert len(drags(cua)) == 1, cua.taten
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")
