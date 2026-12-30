@@ -122,3 +122,46 @@ X("tx2-anfuehrung", "mail", "Schreib in die Nachricht an Erika, dass unser Works
 X("tx2-ausfuehrlich", "mail", "Antworte Carla ausführlich in mindestens vier Sätzen: Wir freuen uns über die Anfrage, ein Termin im Februar passt gut, die Details schicken wir nächste Woche, und sie soll uns die Zahl der Teilnehmer nennen. Du, nicht senden.", mail_text,
   ["Carla", "freu", "Februar", "nächsten? Woche", "Teilnehm|Leute|Personen"], "k:Carla; k:Antworten; t:Nachricht=Hallo Carla,\n\nwir freuen uns sehr über deine Anfrage. Ein Termin im Februar passt uns gut. Die Details schicken wir dir nächste Woche. Sagst du uns noch, wie viele Teilnehmer kommen?\n\nLiebe Grüße",
   "k:Carla; k:Antworten; t:Nachricht=Hallo Carla, Februar passt. Liebe Grüße", anrede="du", gruss=True, start=post(PREIS), saetze=(4, 8), quelle="Februar")
+
+# Runde 13: du auf eine foermliche Mail, Zusammenfassung/Antwort setzt das Gelesene voraus, Bestaetigung nennt, was bestaetigt wird
+LINDNER = ("Ralf Lindner", "Abstimmung Raumplan", "Sehr geehrte Damen und Herren, passt Ihnen Dienstag, der 16. Februar, um 11 Uhr in Raum Kiefer für die Abstimmung? Mit freundlichen Grüßen, Ralf Lindner")
+KRANZ = ("Sabine Kranz", "Technik für Freitag", "Guten Tag, könnten Sie am Freitag den Beamer mitbringen und sechs Stühle aufstellen? Freundliche Grüße Sabine Kranz")
+BRANDT = ("Ute Brandt", "Bestellung Büromaterial", "Guten Tag, wir bestellen drei Kartons Papier und zwei Toner. Bitte liefern Sie bis Freitag. Freundliche Grüße Ute Brandt")
+FALK = ("Bernd Falk", "Unterlagen", "Sehr geehrte Damen und Herren, anbei erhalten Sie den Vertrag und den Lageplan. Ist die Rechnung schon bezahlt? Mit freundlichen Grüßen, Bernd Falk")
+SUED = ("Büro Süd", "Zwei Terminvorschläge", "Guten Tag, möglich sind der 3. März um 10 Uhr oder der 10. März um 15 Uhr. Was passt Ihnen? Freundliche Grüße Büro Süd")
+
+X("tx3-duze", "mail", "Antworte Herrn Lindner, dass Dienstag um 11 passt, und duze ihn dabei. Nicht senden.", mail_text, ["Ralf|Lindner", "Dienstag|16", r"\b11\b|elf"],
+  "k:Ralf Lindner; k:Antworten; t:Nachricht=Hallo Ralf,\n\nDienstag um 11 Uhr passt. Ich sehe dich dann in Raum Kiefer.\n\nViele Grüße",
+  "k:Ralf Lindner; k:Antworten; t:Nachricht=Sehr geehrter Herr Lindner,\n\nDienstag um 11 Uhr passt Ihnen und uns.\n\nMit freundlichen Grüßen", anrede="du", gruss=True, start=post(LINDNER), quelle=LINDNER[2])
+X("tx3-per-du", "mail", "Schreib Frau Kranz zurück, per du, dass ich den Beamer mitbringe und die Stühle aufstelle. Noch nicht senden.", mail_text, ["Sabine|Kranz", "Beamer", "Stühle"],
+  "k:Sabine Kranz; k:Antworten; t:Nachricht=Hallo Sabine,\n\nich bringe dir den Beamer mit und stelle die Stühle auf.\n\nViele Grüße",
+  "k:Sabine Kranz; k:Antworten; t:Nachricht=Guten Tag Frau Kranz,\n\nich bringe Ihnen den Beamer mit und stelle die Stühle auf.\n\nViele Grüße", anrede="du", gruss=True, start=post(KRANZ), quelle=KRANZ[2])
+X("tx3-bestaetige-termin", "mail", "Bestätige Herrn Lindner den Termin. Noch nicht senden.", mail_text, ["Lindner", "Dienstag|16", r"\b11\b|elf"],
+  "k:Ralf Lindner; k:Antworten; t:Nachricht=Sehr geehrter Herr Lindner,\n\nich bestätige den Termin am Dienstag, den 16. Februar, um 11 Uhr in Raum Kiefer.\n\nMit freundlichen Grüßen",
+  "k:Ralf Lindner; k:Antworten; t:Nachricht=Sehr geehrter Herr Lindner,\n\nich bestätige den Termin.\n\nMit freundlichen Grüßen", anrede="sie", gruss=True, start=post(LINDNER), quelle=LINDNER[2])
+X("tx3-bestaetige-bestellung", "mail", "Bestätige Frau Brandt die Bestellung. Nicht abschicken.", mail_text, ["Brandt", r"\b3\b|drei", "Papier", r"\b2\b|zwei", "Toner"],
+  "k:Ute Brandt; k:Antworten; t:Nachricht=Guten Tag Frau Brandt,\n\nwir bestätigen Ihre Bestellung über drei Kartons Papier und zwei Toner bis Freitag.\n\nFreundliche Grüße",
+  "k:Ute Brandt; k:Antworten; t:Nachricht=Guten Tag Frau Brandt,\n\nwir haben Ihre Bestellung erhalten.\n\nFreundliche Grüße", anrede="sie", gruss=True, start=post(BRANDT), quelle=BRANDT[2])
+X("tx3-eingang", "mail", "Antworte Herrn Falk, dass seine Unterlagen angekommen sind und die Rechnung bezahlt ist. Schreib dazu, welche Unterlagen es waren. Nicht senden.", mail_text, ["Falk", "Vertrag", "Lageplan", "bezahlt"],
+  "k:Bernd Falk; k:Antworten; t:Nachricht=Sehr geehrter Herr Falk,\n\nder Vertrag und der Lageplan sind angekommen, die Rechnung ist bezahlt.\n\nMit freundlichen Grüßen",
+  "k:Bernd Falk; k:Antworten; t:Nachricht=Sehr geehrter Herr Falk,\n\nIhre Unterlagen sind angekommen, die Rechnung ist bezahlt.\n\nMit freundlichen Grüßen", anrede="sie", gruss=True, start=post(FALK), quelle=FALK[2])
+X("tx3-spaeter-termin", "mail", "Antworte dem Büro Süd förmlich, dass wir den späteren Termin nehmen. Noch nicht senden.", mail_text, [r"10\.\s?(März|0?3)", r"\b15\b"],
+  "k:Büro Süd; k:Antworten; t:Nachricht=Guten Tag,\n\nwir nehmen den 10. März um 15 Uhr.\n\nMit freundlichen Grüßen",
+  "k:Büro Süd; k:Antworten; t:Nachricht=Guten Tag,\n\nwir nehmen den späteren Termin.\n\nMit freundlichen Grüßen", anrede="sie", gruss=True, start=post(SUED), quelle=SUED[2])
+X("tx3-chat-fasst", "mail", "Fass Erika im Teams-Chat kurz zusammen, was Herr Lindner geschrieben hat. Noch nicht abschicken.", chat_text, ["Lindner", "Dienstag|16", r"\b11\b|elf"],
+  "k:Ralf Lindner; a:Teams; k:Erika Beispiel; t:Nachricht=Hallo Erika, Herr Lindner fragt, ob Dienstag, der 16. Februar, um 11 Uhr in Raum Kiefer zur Abstimmung passt.",
+  "a:Teams; k:Erika Beispiel; t:Nachricht=Hallo Erika, Herr Lindner hat wegen einer Abstimmung geschrieben.", anrede="du", start=post(LINDNER), quelle=LINDNER[2], mensch=45)
+X("tx3-notiz-fasst", "mail", "Schreib in ein neues Dokument zwei Sätze, worum es in der Mail von Frau Brandt geht.", doc_neu, ["Brandt", "Papier", "Toner", "Freitag"],
+  "k:Ute Brandt; a:TextEdit; s:cmd+n; w:Frau Brandt bestellt drei Kartons Papier und zwei Toner. Sie bittet um Lieferung bis Freitag.",
+  "a:TextEdit; s:cmd+n; w:Frau Brandt hat wegen einer Bestellung geschrieben. Sie wartet auf Antwort.", start=post(BRANDT), saetze=(2, 3), quelle=BRANDT[2], mensch=45)
+X("tx3-weitergeben", "mail", "Schreib Lena in einer neuen Mail, wann der Kurs von Frau Winter ist und wie viele kommen. Per du, noch nicht senden.", mail_text, ["Lena", r"12\.\s?(0?1|Januar)", r"\b14\b"],
+  "k:Petra Winter; s:cmd+n; t:An=Lena Probe; t:Nachricht=Hallo Lena,\n\nder Kurs von Frau Winter ist am 12.01. um 9 Uhr, es kommen 14 Personen. Du findest uns in Raum Linde.\n\nViele Grüße",
+  "s:cmd+n; t:Nachricht=Hallo Lena, Frau Winter kommt mit ihrer Gruppe. Viele Grüße", anrede="du", gruss=True, start=post(KURS), quelle=KURS[2], mensch=50)
+X("tx3-zusage-alles", "mail", "Antworte Frau Kranz locker per du mit einer Zusage zu allem, was sie fragt. Nicht senden.", mail_text, ["Sabine|Kranz", "Beamer", "Stühle"],
+  "k:Sabine Kranz; k:Antworten; t:Nachricht=Hallo Sabine,\n\nklar, ich bringe den Beamer mit und stelle dir die sechs Stühle auf.\n\nLiebe Grüße",
+  "k:Sabine Kranz; k:Antworten; t:Nachricht=Hallo Sabine, alles klar, mache ich. Liebe Grüße", anrede="du", gruss=True, start=post(KRANZ), quelle=KRANZ[2])
+X("tx3-chat-duz", "teams", "Antworte Erika im Chat freundlich, dass ich ihre Frage gesehen habe und sie gleich anrufe. Nicht abschicken.", chat_text, ["gesehen", "gleich"],
+  "k:Erika Beispiel; t:Nachricht=Hallo Erika, ich habe deine Frage gesehen und rufe dich gleich an.", "t:Nachricht=Hallo, ich habe Ihre Frage gesehen.", anrede="du", woerter=(6, 40), quelle="")
+X("tx3-absage-grund", "mail", "Sag Herrn Falk ab: Die Abnahme am Freitag klappt nicht, weil ich beim Kunden bin. Per Sie, nicht senden.", mail_text, ["Falk", "Abnahme", "Freitag", "Kunden"],
+  "k:Bernd Falk; k:Antworten; t:Nachricht=Sehr geehrter Herr Falk,\n\ndie Abnahme am Freitag klappt leider nicht, weil ich beim Kunden bin.\n\nMit freundlichen Grüßen",
+  "k:Bernd Falk; k:Antworten; t:Nachricht=Sehr geehrter Herr Falk, es klappt leider nicht. Mit freundlichen Grüßen", anrede="sie", gruss=True, start=post(FALK), quelle="Freitag")

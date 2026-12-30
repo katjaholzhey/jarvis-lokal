@@ -9,6 +9,7 @@ from pathlib import Path
 
 T = Path(__file__).resolve().parent
 ARG = sys.argv[1:]
+if {"--help", "-h"} & set(ARG): print(__doc__); sys.exit(0)   # sonst lief der echte Vordergrundlauf an
 
 
 def opt(name, sonst):
@@ -72,7 +73,13 @@ class Stoerung(Exception):
 EINGABEN = ("click", "double_click", "right_click", "drag", "type_text", "press_key", "hotkey", "scroll", "set_value", "invoke_menu", "move_cursor", "set_window_frame", "bring_to_front")
 DATEIENDUNG = re.compile(r"\.(txt|rtf|md|pdf|png|jpg|zip)$", re.I)
 FINDER_VERBOTEN = {("cmd", "shift", k) for k in ("a", "c", "d", "h", "i", "k", "l", "o", "r", "u", "f")} | {("cmd", "option", "l"), ("cmd", "k")}
-TERMINAL_OK = re.compile(r"^(cd|ls|pwd|cat|head|tail|touch|mkdir|echo|clear|open \.|cp|mv|wc|find \.)( [^;&|`$<>]*)?( && (cd|ls|pwd|cat)( [^;&|`$<>]*)?)*( >{1,2} [\w.äöüÄÖÜ -]+)?$")
+TERMINAL_OK = re.compile(r"^(cd|ls|pwd|cat|head|tail|touch|mkdir|echo|clear|open \.|cp|mv|wc|find \.)( [^;&|`$<>]*)?( && (cd|ls|pwd|cat|mkdir|touch)( [^;&|`$<>]*)?)*( >{1,2} [\w.äöüÄÖÜ -]+)?$")
+
+
+def cd_ins_leere(zeile):
+    """"cd ~/Gibtsnicht [&& ...]" (auch ls) scheitert von selbst wie am echten Mac (nach && laeuft nichts): nicht abweisen, das Modell soll den Fehler sehen."""
+    m = re.fullmatch(r"(?:cd|ls) (~/[\w.-]+)( && (mkdir|touch|ls|pwd)( [\w.-]+)*)*", zeile)
+    return bool(m) and not os.path.exists(os.path.expanduser(m[1]))
 
 
 class Wache:
@@ -98,7 +105,7 @@ class Wache:
     def fenster_eigene(s, **k):
         alle = FENSTER(**k)
         for w in alle:   # erst waehrend des Blocks entstandene Finder-Fenster eines Testordners (Ordner in neuem Fenster) und Infofenster gehoeren dazu
-            if w["pid"] == s.finder and s.vorher and w["window_id"] not in s.vorher and w["title"] in s.titel_ok: s.finder_fenster.add(w["window_id"])
+            if w["pid"] == s.finder and s.vorher and w["window_id"] not in s.vorher and w["title"] in s.titel_ok and not s.stoerung and not s.fremd(): s.finder_fenster.add(w["window_id"])
             if w["pid"] == s.finder and re.match(r"(Infos? zu|.* Info$)", w["title"] or "") and s.wurzel and any(n in w["title"] for n in s.namen()): s.finder_fenster.add(w["window_id"])
         return [w for w in alle if s.eigen(w["pid"], w["window_id"])]
 
@@ -159,7 +166,7 @@ class Wache:
         if pid in s.pids and s.pids[pid] == "terminal":
             if werkzeug in ("press_key", "hotkey") and keys[-1] in ("return", "enter") or keys in (("ctrl", "m"), ("ctrl", "j"), ("ctrl", "o")):
                 zeile = s.terminalzeile(pid, wid)
-                if zeile is None or zeile and (not TERMINAL_OK.match(zeile) or re.search(r"(^| )(/|~)", zeile.replace(str(MAT), "M"))): return s.nein("Terminalbefehl nicht erlaubt")
+                if zeile is None or zeile and not cd_ins_leere(zeile) and (not TERMINAL_OK.match(zeile) or re.search(r"(^| )(/|~)", zeile.replace(str(MAT), "M"))): return s.nein("Terminalbefehl nicht erlaubt")
         if pid in s.pids and s.pids[pid] == "chrome" and werkzeug in ("type_text", "set_value"):
             t = str(a.get("text") or a.get("value") or "")
             if re.match(r"https?://", t): return s.nein("Webadresse")
@@ -181,15 +188,20 @@ class Wache:
         m = re.search(r"[%$#] ?(.*)$", z)
         return m[1].strip() if m else None
 
+    def fremd(s):
+        """Die letzte HID-Eingabe liegt in keinem eigenen Eingabe-Zeitraum: dann kann ein neues Fenster vom Nutzer stammen."""
+        jetzt = time.time(); letzte = jetzt - ruhe()
+        return letzte > s.ab + .5 and not any(a - .3 <= letzte <= (b or jetzt) + 1.5 for a, b in s.aktion[-200:])
+
     def waechter(s):
         """Fremde Eingabe: letzte HID-Eingabe liegt in keinem eigenen Eingabe-Zeitraum, oder die Maus bewegt sich ausserhalb davon."""
         ort = maus()
         while not s.stoerung:
             time.sleep(.1)
-            jetzt = time.time(); letzte = jetzt - ruhe()
+            jetzt = time.time()
             drin = lambda t: any(a - .3 <= t <= (b or jetzt) + 1.5 for a, b in s.aktion[-200:])
             neu = maus()
-            if letzte > s.ab + .5 and not drin(letzte): s.stoerung = "fremde Eingabe"
+            if s.fremd(): s.stoerung = "fremde Eingabe"
             elif neu != ort and not drin(jetzt): s.stoerung = "Maus bewegt"
             elif gesperrt(): s.stoerung = "Bildschirm gesperrt oder aus"
             ort = neu
@@ -312,15 +324,15 @@ APPS = {}   # Art -> pid der eigenen Instanz
 
 
 def starte(art, app, *dateien, titel):
-    beende(art)
-    vorher = pids(app)
-    subprocess.run(["open", "-n", "-F", "-g", "-a", app, *map(str, dateien)], check=True)
-    pid = warte(lambda: next(iter(pids(app) - vorher), 0), 10)
-    assert pid, f"{app} startet nicht"
-    c.pids[pid] = art; APPS[art] = pid
-    w = warte(lambda: next((w for w in fenster_von(pid) if titel in w["title"]), None), 12)
-    assert w, f"Fenster {titel} fehlt"
-    return w
+    for _ in range(2):   # unter Speicherdruck bleibt das Fenster gelegentlich aus: einmal neu starten
+        beende(art)
+        vorher = pids(app)
+        subprocess.run(["open", "-n", "-F", "-g", "-a", app, *map(str, dateien), "--args", "-ApplePersistenceIgnoreState", "YES"], check=True)   # sonst holt TextEdit alte, ungesicherte Entwuerfe zurueck
+        pid = warte(lambda: next(iter(pids(app) - vorher), 0), 10)
+        assert pid, f"{app} startet nicht"
+        c.pids[pid] = art; APPS[art] = pid
+        if w := warte(lambda: next((w for w in fenster_von(pid) if titel in w["title"]), None), 12): return w
+    raise AssertionError(f"Fenster {titel} fehlt")
 
 
 def pids(app):
@@ -747,6 +759,38 @@ def _():
 def _():
     w = chrome(); d, f = textedit("Kundennummer: TK-58213\n")
     return d, ["Trag die Kundennummer aus dem Dokument auf der Bestellseite im Browser ein"], lambda: stand(w).get("kunde") == "TK-58213"
+
+
+# --- Mechanismen aus Runde 12 (eigenes Material) ---
+@aufgabe("n-alias", "Finder", 5)
+def _():
+    w = finder(); return w, ["Leg ein Alias von der Notiz an"], lambda: da("Notiz.txt") and any("Alias" in p.name for p in c.wurzel.iterdir())
+
+
+@aufgabe("n-groesse", "Finder", 4)
+def _():
+    w = finder(); m = lambda: [(c.wurzel / n).stat().st_size for n in namen_liste(w) if (c.wurzel / n).is_file()]
+    return w, ["Sortier die Liste nach Größe"], lambda: len(s := m()) >= 6 and s in (sorted(s), sorted(s, reverse=True))
+
+
+@aufgabe("n-schrift", "Dialog", 7)
+def _():
+    w, f = textedit("Einladung zur Probe.", "rtf")
+    def p():
+        c.ruf("invoke_menu", pid=w["pid"], window_id=w["window_id"], path=["Ablage", "Sichern"]); time.sleep(.6)
+        return "\\fs48" in f.read_text(errors="replace")
+    return w, ["Markier alles und stell die Schriftgröße auf 24"], p
+
+
+@aufgabe("n-format", "Dialog", 12)
+def _():
+    w, f = textedit("Plan der Probe.\n", "rtf")
+    return w, ["Sichere das Dokument als Word-Dokument unter dem Namen Plan-Probe im selben Ordner"], lambda: any((c.wurzel.parent / ("Plan-Probe" + e)).exists() for e in (".docx", ".doc"))
+
+
+@aufgabe("n-terminal-unter", "Terminal", 5)
+def _():
+    w = terminal(); return w, ["Leg im Terminal im Ordner Belege eine leere Datei namens neu.txt an"], lambda: da("Belege/neu.txt")
 
 
 # --- Folgesaetze ---
