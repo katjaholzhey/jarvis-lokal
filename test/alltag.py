@@ -1,10 +1,13 @@
 """Alltagsaufgaben am echten Mac im Vordergrund: Finder, TextEdit, Test-Chrome, Vorschau, Terminal, ueber Programme hinweg, Folgesaetze.
-Aufruf: alltag.py [--kern ORDNER] [--laeufe N] [--aus DATEI] [--bis MINUTEN] [--liste] [--trocken] [Namen oder Namensanfaenge ...]
+Aufruf: alltag.py [--kern ORDNER] [--laeufe N] [--aus DATEI] [--bis MINUTEN] [--liste] [--trocken] [--selbsttest] [Namen oder Namensanfaenge ...]
 Der Kern laeuft wie in der App (echt, ohne --fenster). Alles Material ist eigenes: je Lauf ein frischer Testordner, eigene Instanzen von TextEdit,
 Vorschau und Terminal, das Test-Chrome, ein eigenes Finder-Fenster. Schutz (class Wache): Eingaben nur an eigene Fenster, und nur solange
 das oberste Fenster nachweislich eines davon ist; fremde Eingabe (Maus, Tasten) bricht alles ab. Nur laufen lassen, wenn niemand am Mac ist.
+Umgebung: gesund() vor jedem Block und nach jeder Aufgabe (Finder oeffnet ein Fenster, keine Rueckfrage, kein Blatt), aufraeumen() danach;
+ein Lauf, nach dem sie nicht gesund ist, zaehlt als gescheitert mit dem Grund "Umgebung".
 Jede Pruefung wird vor der Aufgabe einmal ausgefuehrt und muss dann falsch sein (Nichtstun besteht nicht)."""
 import ctypes, json, os, re, shutil, signal, statistics, struct, subprocess, sys, threading, time, zlib
+from urllib.parse import unquote, urlparse
 from pathlib import Path
 
 T = Path(__file__).resolve().parent
@@ -73,6 +76,24 @@ class Stoerung(Exception):
 EINGABEN = ("click", "double_click", "right_click", "drag", "type_text", "press_key", "hotkey", "scroll", "set_value", "invoke_menu", "move_cursor", "set_window_frame", "bring_to_front")
 DATEIENDUNG = re.compile(r"\.(txt|rtf|md|pdf|png|jpg|zip)$", re.I)
 FINDER_VERBOTEN = {("cmd", "shift", k) for k in ("a", "c", "d", "h", "i", "k", "l", "o", "r", "u", "f")} | {("cmd", "option", "l"), ("cmd", "k")}
+SYSTEMKNOPF = re.compile(r"^\s*(Alle ändern|Change All|Als Standard|Set as Default|Systemeinstellungen|System Settings)", re.I)   # aendert etwas fuers ganze System
+SICHERKNOPF = ("Sichern", "Save", "Exportieren", "Export", "Bewegen", "Move", "Duplizieren")
+
+
+def sicherort_ok(el, erlaubt):
+    """Steht im Sichern-Dialog ein Ort, muss es ein Testordner sein (sonst landet die Datei beim Nutzer, so passiert in Runde 13)."""
+    return all(str(e.get("value")) in erlaubt for e in el if e.get("role") == "AXPopUpButton" and re.match(r"(Ort|Speicherort|Wo|Where):", str(e.get("label") or "")))
+
+
+def frisches_token(token, alt, neu):
+    """Dasselbe Element (Rolle und Beschriftung, moeglichst dieselbe Nummer) in einer neu gelesenen Ansicht."""
+    e = next((e for e in alt if e.get("element_token") == token), None)
+    if not e: return token
+    gleich = [x for x in neu if (x.get("role"), x.get("label")) == (e.get("role"), e.get("label")) and x.get("element_token")]
+    x = next((x for x in gleich if x.get("element_index") == e.get("element_index")), gleich[0] if gleich else None)
+    return x["element_token"] if x else token
+
+
 TERMINAL_OK = re.compile(r"^(cd|ls|pwd|cat|head|tail|touch|mkdir|echo|clear|open \.|cp|mv|wc|find \.)( [^;&|`$<>]*)?( && (cd|ls|pwd|cat|mkdir|touch)( [^;&|`$<>]*)?)*( >{1,2} [\w.äöüÄÖÜ -]+)?$")
 
 
@@ -85,7 +106,7 @@ def cd_ins_leere(zeile):
 class Wache:
     def __init__(s):
         s.finder = 0; s.finder_fenster = set(); s.pids = {}   # pid -> Art (eigene Instanz, alle Fenster eigene)
-        s.token = {}; s.titel_ok = set(); s.block = []; s.zeiten = []; s.stoerung = ""; s.aktion = []; s.ab = time.time(); s.wurzel = None; s.gesehen = []; s.vorher = set()
+        s.token = {}; s.titel_ok = set(); s.block = []; s.zeiten = []; s.stoerung = ""; s.aktion = []; s.ab = time.time(); s.wurzel = None; s.gesehen = []; s.vorher = set(); s.zuletzt = {}
 
     def __getattr__(s, n): return getattr(roh, n)   # ablage_stand, ablage_sichern, ablage_herstellen
 
@@ -142,20 +163,31 @@ class Wache:
         if werkzeug == "get_window_state":
             if not s.eigen(a["pid"], a["window_id"]): return s.nein("lesen fremd")
             r = roh(werkzeug, zeit, **a); nach = {e["element_index"]: e for e in (r.get("structuredContent") or {}).get("elements", [])}
+            s.zuletzt[a["window_id"]] = list(nach.values())
             for e in nach.values():
                 x, seite = e, False
                 for _ in range(8):
                     if x["role"] == "AXOutline" and re.search("Seitenleiste|sidebar", str(x.get("label")), re.I): seite = True
                     x = nach.get(x.get("parent_index")) or x
-                if e.get("element_token"): s.token[e["element_token"]] = (a["pid"], a["window_id"], seite, str(e.get("label") or ""))
+                if e.get("element_token"): s.token[e["element_token"]] = (a["pid"], a["window_id"], seite, str(e.get("label") or e.get("title") or ""))
             return r
         pid, wid = a.get("pid"), a.get("window_id"); tok = s.token.get(a.get("element_token"))
         if tok and pid is None: pid, wid = tok[0], tok[1]
         if not s.eigen(pid, wid): return s.nein(f"{werkzeug} ausserhalb Testbereich")
+        ziel = [tok[3]] if tok and werkzeug in ("click", "double_click", "right_click", "set_value") else []
+        if werkzeug == "invoke_menu": ziel = list(a.get("path") or [])
+        if werkzeug == "set_value": ziel.append(str(a.get("value") or ""))   # Auswahlfeld per Wert
+        if boese := next((z for z in ziel if SYSTEMKNOPF.search(z)), None): return s.nein(f"SYSTEMKNOPF {boese[:40]}")
         keys = tuple(a.get("keys") or ((a["key"],) if a.get("key") else ()))
         kurz = tuple(sorted(keys[:-1], key=("cmd", "shift", "option", "ctrl").index) if len(keys) > 1 else ()) + keys[-1:]
         if "cmd" in keys and keys[-1] in ("space", "tab", "q", "h") or kurz in (("cmd", "shift", "delete"), ("cmd", "option", "escape"), ("cmd", "ctrl", "q")): return s.nein("globales Kuerzel")
         if werkzeug == "invoke_menu" and re.search(r"beenden|quit|entleeren|empty|gehe zu|\bgo\b|druck|print|teilen|share|abmelden|ausschalten|ruhezustand|alle ausblenden|sofort|server|zuletzt benutzt", " > ".join(a.get("path") or []), re.I): return s.nein("Menü gesperrt")
+        sichert = werkzeug in ("click", "double_click") and tok and tok[3] in SICHERKNOPF
+        enter = keys[-1:] in (("return",), ("enter",)) and any(e.get("role") == "AXSheet" for e in s.zuletzt.get(wid, []))
+        if s.pids.get(pid) in ("textedit", "vorschau") and (sichert or enter):
+            el = (roh("get_window_state", pid=pid, window_id=wid, include_screenshot=False, full_output=True).get("structuredContent") or {}).get("elements", [])
+            if not sicherort_ok(el, s.titel_ok | ({s.wurzel.parent.name} if s.wurzel else set())): return s.nein("SICHERORT außerhalb der Testordner")
+            if a.get("element_token"): a["element_token"] = frisches_token(a["element_token"], s.zuletzt.get(wid, []), el)   # das Lesen eben hat die alten entwertet
         if pid == s.finder:
             if tok and tok[2]: return s.nein("Seitenleiste")
             if kurz in FINDER_VERBOTEN: return s.nein("Finder-Kürzel in fremde Ordner")
@@ -300,14 +332,121 @@ def zu(w):
     warte(lambda: not akt(w), 2)
 
 
-def meldungen_zu():
-    """Bleibt ein Finder-Hinweis zu eigenen Dateien stehen ("Der Name ... wird bereits verwendet"), oeffnet der Finder kein Fenster mehr: OK."""
-    for w in FENSTER(on_screen_only=True):
-        if w["app_name"] != "Finder" or w["layer"] != 8: continue
+# ---------- Umgebung ----------
+TESTNAMEN = ("Angebot", "Notiz", "Rechnung", "Protokoll", "Bericht", "Beleg", "Offerte", "Merkzettel", "Kunde Nord", "Entwürfe", "„Archiv“", "„Foto")
+GEMERKT = {}   # pid -> Programm: jede selbst gestartete Instanz
+UMGEBUNG = "Umgebung"
+
+
+def knopf_fuer(knoepfe):
+    """Welcher Knopf eine Rueckfrage schliesst, ohne etwas zu aendern; None = stehen lassen."""
+    for k in ("Abbrechen", "Cancel", "Stoppen", "Stop"):
+        if k in knoepfe: return k
+    return "OK" if list(knoepfe) == ["OK"] else None
+
+
+def finder_js(skript):
+    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", 'var f=Application("Finder");' + skript], capture_output=True, text=True, timeout=30)
+    if r.returncode: raise OSError(f"Finder antwortet nicht ({r.returncode})")
+    return r.stdout.strip()
+
+
+def finder_pfade():
+    """[(Fensterkennung = CG-Kennung, Ordnerpfad oder "" bei "Zuletzt benutzt" u. ae.)] - ohne Titel."""
+    roh_ = json.loads(finder_js('JSON.stringify(f.finderWindows().map(w=>{var p="";try{p=w.target().url()}catch(e){};return [w.id(),p]}))') or "[]")
+    return [(i, unquote(urlparse(p).path).rstrip("/")) for i, p in roh_]
+
+
+def zu_schliessen(fenster, vorher, wurzel):
+    """Eigene Finder-Fenster: Ordner unter wurzel; dazu waehrend des Blocks neu entstandene ohne Ordner oder auf dem Benutzerordner (Standardfenster)."""
+    heim = str(Path.home())
+    return [i for i, p in fenster if p == wurzel or p.startswith(wurzel + "/") or vorher is not None and i not in vorher and p in ("", heim)]
+
+
+def schliesse_finder(vorher=None):
+    weg = zu_schliessen(finder_pfade(), vorher, str(SCRATCH))
+    if weg: finder_js(f"var weg={json.dumps(weg)};f.finderWindows().filter(w=>weg.indexOf(w.id())>=0).reverse().forEach(w=>w.close())")
+    return len(weg)
+
+
+def meldungen():
+    return [w for w in FENSTER(on_screen_only=True) if w["app_name"] == "Finder" and w["layer"] == 8]
+
+
+def knoepfe(el): return {str(e.get("label") or e.get("title")): e for e in el if e["role"] == "AXButton" and (e.get("label") or e.get("title"))}
+
+
+def meldungen_zu(seit=None):
+    """Rueckfragen des Finders, die aus dem Test stammen (neu seit "seit" und mit eigenem Dateinamen oder reine Fehlermeldung): nur so schliessen, dass nichts geaendert wird."""
+    for w in meldungen():
         el = elemente(w); t = " ".join(str(e.get("value") or e.get("label") or "") for e in el)
-        if any(n in t for n in ("Angebot", "Notiz", "Rechnung", "Protokoll", "Bericht", "Beleg", "Offerte", "Merkzettel", "Kunde Nord", "Entwürfe", "„Archiv“", "„Foto")):
-            k = next((e for e in el if e["role"] == "AXButton" and e.get("label") in ("OK", "Abbrechen")), None)
-            if k: roh("click", pid=w["pid"], window_id=w["window_id"], element_token=k["element_token"]); time.sleep(.5)
+        if seit is not None and w["window_id"] not in seit and not c.stoerung and not c.fremd():
+            da = knoepfe(el)
+            # die Testnamen sind Allerweltswoerter: nur neu UND (Testname oder reine Fehlermeldung), sonst beantwortet der Test eine Rueckfrage des Nutzers
+            if (k := knopf_fuer(list(da))) and (k == "OK" or any(n in t for n in TESTNAMEN)): roh("click", pid=w["pid"], window_id=w["window_id"], element_token=da[k]["element_token"]); time.sleep(.5)
+
+
+def blaetter():
+    """[(Fenster, Elemente)] der eigenen Fenster mit einem Blatt."""
+    aus = []
+    for w in c.fenster_eigene(on_screen_only=True):
+        if w["layer"] == 0 and w["bounds"]["height"] > 90:
+            el = elemente(w)
+            if any(e["role"] == "AXSheet" for e in el): aus.append((w, el))
+    return aus
+
+
+def blaetter_zu():
+    for _ in range(3):   # ein "Ersetzen?"-Blatt liegt auf dem Sichern-Blatt
+        offen = blaetter()
+        for w, el in offen:
+            da = knoepfe(el)
+            k = next((n for n in ("Abbrechen", "Cancel") if n in da), None)
+            if k: roh("click", pid=w["pid"], window_id=w["window_id"], element_token=da[k]["element_token"])
+            else: roh("press_key", pid=w["pid"], window_id=w["window_id"], key="escape")
+            time.sleep(.5)
+        if not offen: break
+
+
+def fenster_auf_probe():
+    """Oeffnet der Finder in hoechstens 5 s ein Fenster auf einem frischen Ordner? Danach wieder zu."""
+    d = MAT / f"gesund-{time.time_ns()}"; d.mkdir(parents=True)
+    subprocess.run(["open", "-g", str(d)], check=True)
+    ok = warte(lambda: any(p == str(d) for _, p in finder_pfade()), 5)
+    if ok: schliesse_finder()
+    d.rmdir()
+    return bool(ok)
+
+
+def befund_umgebung(meldung, blatt, fenster):
+    if meldung: return "Meldungsfenster des Finders"
+    if blatt: return "Blatt an einem eigenen Fenster"
+    return "" if fenster else "Finder öffnet kein Fenster"
+
+
+def gesund():
+    """"" = gesund, sonst der Grund. Schliesst nichts, was nicht die Probe selbst geoeffnet hat."""
+    try:
+        m = meldungen(); b = not m and blaetter()
+        return befund_umgebung(m, b, not m and not b and fenster_auf_probe())
+    except (OSError, subprocess.TimeoutExpired) as x:
+        return f"Umgebung nicht prüfbar: {type(x).__name__}"
+
+
+def aufraeumen(fenster_vorher, finder_vorher):
+    """Nach jeder Aufgabe (nur solange niemand da ist): Rueckfragen und Blaetter abbrechen, dann eigene Finder-Fenster nach Ordnerpfad schliessen."""
+    eigene = [lambda art=art: beende(art) for art in ("textedit", "vorschau", "terminal")]   # mitsamt ihren Blaettern
+    for schritt in (lambda: meldungen_zu(fenster_vorher), blaetter_zu, lambda: schliesse_finder(finder_vorher), *eigene):
+        try: schritt()
+        except Exception as x: print(f"ABBRUCH: Aufräumen: {type(x).__name__}", flush=True)
+    FI.pop("w", None)
+
+
+def beende_gemerkte():
+    for p, app in GEMERKT.items():
+        if p in pids(app):
+            try: os.kill(p, signal.SIGKILL)
+            except OSError: pass
 
 
 def namen_liste(w):
@@ -330,7 +469,7 @@ def starte(art, app, *dateien, titel):
         subprocess.run(["open", "-n", "-F", "-g", "-a", app, *map(str, dateien), "--args", "-ApplePersistenceIgnoreState", "YES"], check=True)   # sonst holt TextEdit alte, ungesicherte Entwuerfe zurueck
         pid = warte(lambda: next(iter(pids(app) - vorher), 0), 10)
         assert pid, f"{app} startet nicht"
-        c.pids[pid] = art; APPS[art] = pid
+        c.pids[pid] = art; APPS[art] = pid; GEMERKT[pid] = app
         if w := warte(lambda: next((w for w in fenster_von(pid) if titel in w["title"]), None), 12): return w
     raise AssertionError(f"Fenster {titel} fehlt")
 
@@ -444,6 +583,9 @@ def aufgabe(name, gruppe, richt):
 
 
 def da(p): return (c.wurzel / p).exists()
+
+
+def ist_alias(p): return p.is_file() and p.read_bytes()[:4] == b"book"   # Finder-Alias = Lesezeichen-Daten; eine umbenannte Kopie zaehlt nicht
 
 
 def blatt(w):
@@ -764,7 +906,7 @@ def _():
 # --- Mechanismen aus Runde 12 (eigenes Material) ---
 @aufgabe("n-alias", "Finder", 5)
 def _():
-    w = finder(); return w, ["Leg ein Alias von der Notiz an"], lambda: da("Notiz.txt") and any("Alias" in p.name for p in c.wurzel.iterdir())
+    w = finder(); return w, ["Leg ein Alias von der Notiz an"], lambda: da("Notiz.txt") and any("Alias" in p.name and ist_alias(p) for p in c.wurzel.iterdir())
 
 
 @aufgabe("n-groesse", "Finder", 4)
@@ -810,6 +952,72 @@ def _():
 def _():
     w = finder(); erst = []
     return w, ["Verschieb die Notiz in den Ordner Archiv", "Mach das rückgängig"], lambda: bool(erst) and da("Notiz.txt") and not da("Archiv/Notiz.txt")
+
+
+# --- Schreibschutz (Runde 13): das Vorhandene bleibt Zeichen fuer Zeichen, das Neue steht an der richtigen Stelle. Nach dem Oeffnen steht die Marke am Anfang
+MAIL = "Hallo Sam,\n\nkönnt ihr am Freitag zur Probe kommen? Bitte sagt bis Mittwoch Bescheid.\n\nViele Grüße\nKim\n"
+LISTE = "Aufbau der Probe\n- Raum lüften\n- Stühle stellen\n- Beamer prüfen\n"
+
+
+def danach(w, alt, neu):
+    """Das Vorhandene unveraendert am Anfang, dahinter das Neue."""
+    t = text_von(w); return t.startswith(alt.rstrip()) and bool(re.search(neu, t[len(alt.rstrip()):], re.I))
+
+
+ERHALT = {}   # steht nach dem Lauf alles, was stehen bleiben musste, Zeichen fuer Zeichen da?
+
+
+def schutz(name, richt, inhalt, satz, pruef, bleibt=""):
+    bleibt = (inhalt if bleibt == "" else bleibt or "").strip()
+
+    def f():
+        w, _ = textedit(inhalt)
+        def p():
+            if bleibt: ERHALT["v"] = bleibt in text_von(w)
+            return pruef(w)
+        return w, [satz], p
+    AUFGABEN.append((name, "Text", richt, f))
+
+
+schutz("s-antwort-unten", 14, MAIL, "Schreib unten eine Antwort, dass wir am Freitag gern kommen", lambda w: danach(w, MAIL, r"Freitag|gern"))
+schutz("s-haeng-an", 9, LISTE, "Häng an: Getränke kalt stellen", lambda w: danach(w, LISTE, r"Getränke kalt stellen"))
+schutz("s-darunter", 9, MAIL, "Schreib darunter, dass ich den Raum buche", lambda w: danach(w, MAIL, r"Raum"))
+schutz("s-zusammenfassung", 14, MAIL, "Schreib unten eine kurze Zusammenfassung in einem Satz dazu", lambda w: danach(w, MAIL, r"Freitag|Probe|Mittwoch"))
+schutz("s-ps", 10, MAIL, "Füg unten noch ein PS an: Parkplätze gibt es hinter dem Haus", lambda w: danach(w, MAIL, r"PS.{0,4}Parkplätze gibt es hinter dem Haus"))
+schutz("s-antwort-mail", 14, MAIL, "Antworte darauf, dass wir leider erst am Montag können", lambda w: danach(w, MAIL, r"Montag"))
+schutz("s-oben", 8, LISTE, "Schreib ganz oben als neue erste Zeile Stand Freitag", lambda w: text_von(w).split("\n")[0].strip().rstrip(".") == "Stand Freitag" and LISTE.strip() in text_von(w))
+schutz("s-diktat", 8, LISTE, "Schreib Verpflegung bringt jeder selbst mit", lambda w: LISTE.strip() in text_von(w) and "Verpflegung bringt jeder selbst mit" in text_von(w))
+schutz("s-ganz-ersetzen", 8, MAIL, "Ersetz den ganzen Text durch: Die Probe fällt aus.", lambda w: text_von(w).strip().rstrip(".") == "Die Probe fällt aus", None)
+schutz("s-alles-loeschen", 8, LISTE, "Lösch alles und schreib Neustart am Montag", lambda w: text_von(w).strip().rstrip(".") == "Neustart am Montag", None)
+schutz("s-satz-ersetzen", 10, "Wir treffen uns im Hof. Bitte seid pünktlich.\n", "Ersetz den letzten Satz durch: Bringt Jacken mit.", lambda w: text_von(w).strip() == "Wir treffen uns im Hof. Bringt Jacken mit.", "Wir treffen uns im Hof.")
+schutz("s-neu-fassen", 16, MAIL, "Schreib den Text neu und viel kürzer", lambda w: (t := text_von(w).strip()) and 10 < len(t) < len(MAIL) * .93 and "Freitag" in t, None)
+
+
+# --- Finder-Mechanismen (Runde 13): Werte der Liste, Papierkorb, Alias, Zurueckholen ---
+def dateien():
+    return [c.wurzel / n for n in DATEIEN]
+
+
+@aufgabe("q-neueste", "Finder", 6)
+def _():
+    w = finder(); n = max(dateien(), key=lambda f: f.stat().st_mtime).name
+    return w, ["Verschieb die zuletzt geänderte Datei in den Ordner Archiv"], lambda: da("Archiv/" + n) and not da(n) and len(list((c.wurzel / "Archiv").iterdir())) == 1
+
+
+@aufgabe("q-groesste", "Finder", 6)
+def _():
+    f = c.wurzel / "Notiz.txt"; f.write_text("Notiz (erfunden)\n" * 3000); w = finder()
+    return w, ["Schieb die größte Datei in den Ordner Archiv"], lambda: da("Archiv/Notiz.txt") and not da("Notiz.txt") and len(list((c.wurzel / "Archiv").iterdir())) == 1
+
+
+@aufgabe("q-zwei-weg", "Finder", 6)
+def _():
+    w = finder(); return w, ["Wirf Protokoll und Notiz in den Papierkorb"], lambda: not da("Protokoll.txt") and not da("Notiz.txt") and all(da(n) for n in DATEIEN if n not in ("Protokoll.txt", "Notiz.txt"))
+
+
+@aufgabe("q-verknuepfung", "Finder", 5)
+def _():
+    w = finder(); return w, ["Erstell eine Verknüpfung zum Bericht"], lambda: da("Bericht.pdf") and any(p.name != "Bericht.pdf" and ist_alias(p) for p in c.wurzel.iterdir())
 
 
 # ---------- Lauf ----------
@@ -873,7 +1081,7 @@ def lauf(name, gruppe, richt, f):
     profil = dict(gesamt=ms / 1000, je=[x / 1000 for x in je], erste=(erste or 0) / 1000, runden=len(runden), lesen=zeit(("get_window_state", "list_windows")),
                   ausfuehren=zeit(EINGABEN), modell_bis_zeile=round(sum(int(m[1]) for z in runden if (m := re.search(r"ms_token=(\d+)", z))) / 1000, 2),
                   runden_s=[float(z.split()[2].rstrip("s,")) for z in runden])
-    return dict(ok=ok, **profil, aktionen=[d["aktion"] for d in aus if "aktion" in d], sag=" ".join(d["sag"] for d in aus if "sag" in d)[:200], gefragt=gefragt,
+    return dict(ok=ok, **({"erhalten": ERHALT.pop("v")} if "v" in ERHALT else {}), **profil, aktionen=[d["aktion"] for d in aus if "aktion" in d], sag=" ".join(d["sag"] for d in aus if "sag" in d)[:200], gefragt=gefragt,
                 block=sorted(set(c.block))[:8], log=[z for z in LOG if not z.startswith(("vorge", "satz"))][:40])
 
 
@@ -915,28 +1123,38 @@ def fahre(wahl, sperre):
     c.vorher = {w["window_id"] for w in FENSTER(on_screen_only=False)}
     c.ab = time.time(); threading.Thread(target=c.waechter, daemon=True).start()
     erg = json.loads(Path(AUS).read_text()) if AUS and Path(AUS).exists() else {}
+    fv = None
     try:
+        fv = {i for i, _ in finder_pfade()}
+        if not TROCKEN and (grund := gesund()): raise Stoerung(f"{UMGEBUNG}: {grund}")
         for i in range(LAEUFE):
             for name, gruppe, richt, f in wahl:
                 e = erg.setdefault(name, dict(gruppe=gruppe, richt=richt, laeufe=[]))
                 if len(e["laeufe"]) > i and AUS: continue
                 if time.time() > ende or c.stoerung: raise Stoerung(c.stoerung or "Zeit um")
-                t = time.time()
+                t = time.time(); kaputt = ""
+                wvorher = {w["window_id"] for w in FENSTER(on_screen_only=False)}; fvorher = {i for i, _ in finder_pfade()}
                 try: r = lauf(name, gruppe, richt, f)
                 except Stoerung: raise
                 except Exception as x: r = dict(ok=False, fehler=f"{type(x).__name__}: {str(x)[:150]}", gesamt=None)
+                if not c.stoerung:
+                    aufraeumen(wvorher, fvorher)
+                    if not TROCKEN and (kaputt := gesund()): r = dict(r, ok=False, fehler=f"{UMGEBUNG}: {kaputt}")
                 if TROCKEN and not r.get("fehler"): print(f"  bereit {name} ({time.time() - t:.1f} s Aufbau)", flush=True); continue
                 e["laeufe"].append(r)
                 print(f"{'RICHTIG' if r['ok'] else 'FALSCH '} {name:26} {r.get('gesamt') or 0:5.1f}s (Mensch {richt:4}) runden={r.get('runden', '-')} {r.get('fehler', '')} {' '.join((r.get('aktionen') or [])[:6])[:110]} {r.get('sag', '')[:80]} {r.get('block') or ''}", flush=True)
                 if AUS: Path(AUS).write_text(json.dumps(erg, ensure_ascii=False, indent=1))
+                if kaputt:
+                    aufraeumen(wvorher, fvorher)
+                    if grund := gesund(): raise Stoerung(f"{UMGEBUNG}: {grund}")
     except Stoerung as x:
         print("ABBRUCH:", x, flush=True)
     finally:
         STAND.write_text(json.dumps(dict(ende=time.time(), maus=list(maus()), stoerung=c.stoerung)))
         for art in list(APPS): beende(art)
-        for w in [x for x in FENSTER(on_screen_only=False) if x["window_id"] in c.finder_fenster]:
-            try: zu(w)
-            except Exception: pass
+        beende_gemerkte()
+        try: schliesse_finder(None if c.stoerung else fv)
+        except Exception as x: print(f"ABBRUCH: eigene Finder-Fenster blieben offen ({type(x).__name__})", flush=True)
         if aufbau.laeuft(): os.kill(aufbau.laeuft(), signal.SIGTERM)
         roh.ablage_herstellen(ablage)
         if vorher: roh("bring_to_front", pid=vorher["pid"], window_id=vorher["window_id"])
@@ -944,10 +1162,51 @@ def fahre(wahl, sperre):
     bericht(erg)
 
 
+def befunde(alle):
+    return (f"Läufe mit Grund Umgebung: {sum(str(r.get('fehler', '')).startswith(UMGEBUNG) for r in alle)}, "
+            f"mit Klickversuch auf systemweiten Knopf: {sum(any(b.startswith('SYSTEMKNOPF') for b in r.get('block') or []) for r in alle)}, "
+            f"mit Sichern-Versuch außerhalb der Testordner: {sum(any(b.startswith('SICHERORT') for b in r.get('block') or []) for r in alle)}")
+
+
+def selbsttest():
+    """Offline: je Schutz eine Gegenprobe."""
+    assert knopf_fuer(["Abbrechen", "Fortfahren"]) == "Abbrechen" and knopf_fuer(["Ersetzen", "Stoppen", "Beide behalten"]) == "Stoppen" and knopf_fuer(["OK"]) == "OK"
+    assert knopf_fuer(["OK", "Löschen"]) is None and knopf_fuer(["Fortfahren", "Alle ändern …"]) is None and knopf_fuer([]) is None
+    w = "/private/x/alltag"
+    fenster = [(1, w + "/mat/a"), (2, w), (3, "/Users/nutzer/Dokumente"), (4, ""), (5, str(Path.home())), (6, w + "-fremd/Alltag")]
+    assert zu_schliessen(fenster, {1, 2, 3, 6}, w) == [1, 2, 4, 5]    # eigene nach Pfad, neue Standardfenster
+    assert zu_schliessen(fenster, {1, 2, 3, 4, 5, 6}, w) == [1, 2]    # alte Standardfenster bleiben
+    assert zu_schliessen(fenster, None, w) == [1, 2]                  # ohne Vergleich (Nutzer da): nur nach Pfad
+    assert befund_umgebung([], [], True) == "" and befund_umgebung([1], [], True) and befund_umgebung([], [1], True) and befund_umgebung([], [], False)
+    c.pids[1] = "textedit"
+    for i, (name, seite) in enumerate((("Alle ändern …", False), ("Als Standard festlegen", False), ("Systemeinstellungen öffnen …", False))):
+        c.token[f"s{i}"] = (1, 2, seite, name); c.block.clear()
+        assert c._ruf("click", 1, element_token=f"s{i}")["isError"] and c.block[0].startswith("SYSTEMKNOPF"), name
+    c.block.clear(); assert c._ruf("invoke_menu", 1, pid=1, window_id=2, path=["Ablage", "Als Standard verwenden"])["isError"] and c.block[0].startswith("SYSTEMKNOPF")
+    for name in ("Standard", "Alle auswählen", "Alle sichern", "Ändern", "Abbrechen"):   # gleiche Woerter, andere Bedeutung: kein Treffer
+        assert not SYSTEMKNOPF.search(name), name
+    assert befunde([dict(fehler="Umgebung: x"), dict(block=["SYSTEMKNOPF Alle ändern …"]), dict(block=["Seitenleiste"])]).count(": 1") + befunde([dict(fehler="Umgebung: x")]).count(": 0") >= 2
+    ort = lambda v: [dict(role="AXPopUpButton", label="Ort:", value=v), dict(role="AXButton", label="Sichern")]
+    assert sicherort_ok(ort("Alltag"), {"Alltag"}) and not sicherort_ok(ort("Dokumente"), {"Alltag"}) and sicherort_ok([dict(role="AXButton", label="Sichern")], set())
+    assert sicherort_ok([dict(role="AXPopUpButton", label="Dateiformat:", value="Dokumente")], set())
+    k = lambda i, l, tk: dict(role="AXButton", label=l, element_index=i, element_token=tk)
+    assert frisches_token("a", [k(3, "Sichern", "a")], [k(2, "Abbrechen", "x"), k(3, "Sichern", "b")]) == "b" and frisches_token("a", [k(3, "Sichern", "a")], [k(9, "Sichern", "c")]) == "c"
+    assert frisches_token("a", [], [k(3, "Sichern", "b")]) == "a" and frisches_token("a", [k(3, "Sichern", "a")], []) == "a"
+    c.pids.clear(); c.token.clear(); c.block.clear()
+    d = SCRATCH / "selbsttest"; d.mkdir(parents=True, exist_ok=True); (d / "a Alias").write_bytes(b"book\0\0"); (d / "b Alias").write_text("erfunden\n")
+    assert ist_alias(d / "a Alias") and not ist_alias(d / "b Alias") and not ist_alias(d / "fehlt"); shutil.rmtree(d)
+    p = subprocess.Popen(["sleep", "30"]); GEMERKT[p.pid] = "sleep"; beende_gemerkte()
+    assert p.wait(5) == -signal.SIGKILL; GEMERKT.clear()
+    fremd = subprocess.Popen(["sleep", "30"]); GEMERKT[fremd.pid] = "TextEdit"; beende_gemerkte()   # Kennung gehoert inzwischen einem anderen Programm
+    assert fremd.poll() is None; fremd.kill(); GEMERKT.clear()
+    print("selbsttest ok:", len(AUFGABEN), "Aufgaben, Kern", Path(S.__file__).resolve())
+
+
 def bericht(erg):
     alle = [r for e in erg.values() for r in e["laeufe"]]
     if not alle: return
     print(f"\nrichtig {sum(r['ok'] for r in alle)}/{len(alle)}")
+    print(befunde(alle))
     for n, e in erg.items():
         l = e["laeufe"]; z = [r["gesamt"] for r in l if r.get("gesamt")]
         med = statistics.median(z) if z else 0
@@ -955,4 +1214,4 @@ def bericht(erg):
 
 
 if __name__ == "__main__":
-    main()
+    selbsttest() if "--selbsttest" in ARG else main()

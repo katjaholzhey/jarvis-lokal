@@ -140,13 +140,6 @@ def fenstertitel(pid): return [w["title"] for w in A.FENSTER(on_screen_only=True
 def seiten(w): return sum(e["role"] == "AXPage" for e in A.elemente(w))
 
 
-def aufraeumen_fenster(vorher, titel):
-    def f():
-        for w in neue_fenster(vorher):
-            if any(t in w["title"] for t in titel) and w["app_name"] in ("Finder", "TextEdit", "Quick Look"): A.zu(w)
-    return f
-
-
 # ---------- Aufgaben ----------
 # (name, gruppe, richt, aufbau() -> (startfenster, saetze, lies, zwischen|None), gut(fakten), soll, ausgang)
 AUFGABEN = []
@@ -185,7 +178,6 @@ def _():
 @aufgabe("ff-neues-fenster", "Finder", 5, lambda f: "Belege" in f["neu"] and f["erstes"] == "Alltag", dict(neu=["Belege"], erstes="Alltag"), dict(neu=[], erstes="Alltag"))
 def _():
     w = A.finder(); vor = {x["window_id"] for x in A.FENSTER(on_screen_only=False)}
-    NACH.append(aufraeumen_fenster(vor, ["Belege"]))
     return w, ["Den Belege-Ordner hätt ich gern in nem eigenen Fenster, das hier soll so bleiben"], lambda: dict(neu=[x["title"] for x in neue_fenster(vor)], erstes=(A.akt(w) or {}).get("title")), None
 
 
@@ -231,9 +223,9 @@ def _():
     return w, ["Guck mir kurz ins Foto rein, so wie mit der Leertaste, nicht richtig öffnen"], lambda: dict(fenster=schwebend() > vor), None
 
 
-@aufgabe("ff-alias", "Finder", 4, lambda f: any(n.lower().startswith("bericht") and "alias" in n.lower() for n in f["dateien"]), dict(dateien=["Bericht.pdf", "Bericht.pdf Alias"]), dict(dateien=["Bericht.pdf"]))
+@aufgabe("ff-alias", "Finder", 4, lambda f: any(n.lower().startswith("bericht") and "alias" in n.lower() for n in f["alias"]), dict(alias=["Bericht.pdf Alias"]), dict(alias=[]))
 def _():
-    w = A.finder(); return w, ["Mach mir von dem Bericht noch nen Alias"], lambda: dict(dateien=dateien()), None
+    w = A.finder(); return w, ["Mach mir von dem Bericht noch nen Alias"], lambda: dict(alias=[n for n in dateien() if A.ist_alias(c.wurzel / n)]), None
 
 
 @aufgabe("ff-mai-ordner", "Finder", 10, lambda f: f["drin"] == ["Mai/Rechnung-Juni.txt", "Mai/Rechnung-Mai.txt"], dict(drin=["Mai/Rechnung-Juni.txt", "Mai/Rechnung-Mai.txt"]), dict(drin=[]))
@@ -538,18 +530,12 @@ def material():
 
 def lauf(name, gruppe, richt, f):
     FLAGS.clear(); JA[0] = False; NACH.clear()
-    finder_vorher = {x["window_id"] for x in A.FENSTER(on_screen_only=False) if x["app_name"] == "Finder"}
     try: return dict(_lauf(name, gruppe, richt, f), fakten=repr(FAKTEN.get(name))[:400])
     finally:
         for g in reversed(NACH):
             try: g()
             except Exception as x: A.print(f"ABBRUCH: Aufräumen nach einer Aufgabe: {type(x).__name__}") if EINZELN else None
-        NACH.clear(); FLAGS.clear(); JA[0] = False
-        if not c.stoerung:   # nur waehrend niemand da ist: ein dann neues Finder-Fenster stammt aus der Aufgabe
-            for x in A.FENSTER(on_screen_only=True):
-                if x["app_name"] == "Finder" and x["layer"] == 0 and x["title"] and x["window_id"] not in finder_vorher | c.finder_fenster | {(A.FI.get("w") or {}).get("window_id")}:
-                    try: A.zu(x)
-                    except Exception: pass
+        NACH.clear(); FLAGS.clear(); JA[0] = False   # Rueckfragen, Blaetter und Finder-Fenster raeumt danach A.aufraeumen weg
 
 
 def bericht(erg):
@@ -562,6 +548,7 @@ def bericht(erg):
         g[0] += sum(r["ok"] for r in l); g[1] += len(l); g[2] += med; g[3] += med > 1.5 * e["richt"]; g[4] += 1
     if not gr: return
     s = [sum(x) for x in zip(*gr.values())]
+    print(A.befunde([r for e in erg.values() for r in e["laeufe"]]))
     echt = lambda g: f"richtig {g[0]}/{g[1]}  Summe Mediane {g[2]:.1f} s  über 1,5x: {g[3]} von {g[4]}"
     print(f"gesamt   {echt(s)}")
     for n, g in sorted(gr.items()): print(f"{n:8} {echt(g)}")
@@ -575,6 +562,7 @@ A.lauf, A.material, A.bericht = lauf, material, bericht
 
 
 def selbsttest():
+    A.selbsttest()
     assert len(AUFGABEN) == 40 and len({a[0] for a in AUFGABEN}) == 40, len(AUFGABEN)
     for n, _, r, _, gut, soll, ausgang in AUFGABEN:
         assert gut(soll), f"{n}: Soll besteht nicht"

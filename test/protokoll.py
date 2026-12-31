@@ -712,7 +712,7 @@ for ja, soll in ((False, [["ctrl", "c"]]), (True, ["return"])):
 s, cua, m, aus, f = baue(["Feld Shell"], "taste return\nfertig", "fertig"); cua.elemente[1].update(role="AXTextArea", value="alt\nnutzer % rm x"); als_app(s, "Terminal"); s.befehl("x"); assert f == [S.FRAGEN["loeschen"]] and "return" not in tasten(cua), cua.taten
 s, cua, m, aus, _ = baue(["Feld Shell"], "schreib ls\nrm x\nfertig", "fertig"); als_app(s, "Terminal"); s.befehl("x"); assert not [w for w, _ in cua.taten] and "je Befehl einzeln" in txt(m.anfragen[1][-1]), cua.taten
 assert S.ausschnitt("a" * 2000 + "ENDE\n\n", "Terminal").endswith("ENDE")
-lang_ = S.ausschnitt("ANFANG" + "a" * 3000 + "ENDE", "TextEdit"); assert lang_.startswith("ANFANG") and lang_.endswith("ENDE") and len(lang_) < 1300
+assert len(S.ausschnitt("a" * 9000, "TextEdit")) < 1300 and len(S.ausschnitt("a" * 3000, "Google Chrome")) < 1300
 assert "Ende." in S.ausschnitt("a" * 800 + "Ende.", "TextEdit")   # ein kurzes Dokument steht ganz in der Liste
 s, cua, m, aus, _ = baue([]); cua.elemente.append(dict(element_index=90, role="AXStaticText", value="w" * 400 + " Schluss", parent_index=0, frame=dict(x=10, y=10, w=300, h=20))); z = s.blick(); assert "Schluss" in z.text, z.text   # Mailtext nicht nach 100 Zeichen abschneiden
 # Verlauf nennt, was wohin gezogen wurde; ein verneinender Folgesatz verlangt Zuruecknehmen
@@ -1628,7 +1628,7 @@ def c(w, alt=alt, **k):
     return alt(w, **k)
 s.c = c; s.befehl("x"); assert any(d.get("aktion", "").startswith("taste cmd+plus") for d in aus), aus
 # 43) Runde 12: nackte Kuerzelzeile, Menuepunkte
-assert S.zerlege("cmd+d") == ("taste", "cmd+d") and S.zerlege("- `cmd+shift+n`") == ("taste", "cmd+shift+n") and S.zerlege("return") == ("taste", "return") and S.ist_befehl("cmd+s") and not S.ist_befehl("return") and not S.ist_befehl("cmd und s")
+assert S.zerlege("cmd+d") == ("taste", "cmd+d") and S.zerlege("- `cmd+shift+n`") == ("taste", "cmd+shift+n") and S.zerlege("return") == ("taste", "return") and not S.ist_befehl("cmd+s") and not S.ist_befehl("return") and not S.ist_befehl("cmd und s")
 s, cua, m, aus, _ = baue(NAMEN, "cmd+a\nfertig", "fertig"); s.befehl("x"); assert tasten(cua) == [["cmd", "a"]], cua.taten
 def fehler(n, punkte): return f'invoke_menu: path segment {n} "x" was not found under "Ablage".  Items there: ' + ", ".join(f'"{p}"' for p in punkte) + "\nNext: retry."
 assert S.anderer_punkt(["Ablage", "Speichern unter"], fehler(1, ["Neu", "Sichern unter …"])) == ["Ablage", "Sichern unter …"]
@@ -1739,4 +1739,309 @@ for satz in ("schreib das hier rein, Mira hat gefragt", "Mira hat die Zahl gesch
 # 56) Geratene Nummer nach dem Oeffnen ("tippe 0") ist kein Fehlschlag: keine Sperre, kein Bild, die neue Liste
 s, cua, m, aus, _ = baue(NAMEN, "taste cmd+n\ntippe 0 Anna\nfertig", "tippe 2 Anna\nfertig", "fertig"); s.befehl("neue mail an anna")
 q = txt(m.anfragen[1][-1]); assert "nicht ausgeführt: Element 0" in q and "Fehlgeschlagen" not in q and "gesperrt" not in q, q
+# ---------- Runde 13 ----------
+# 60) Ein nacktes "cmd+q" nach einem Textbefehl bleibt Text, nie eine Taste
+for text in ("schreib Kurzbefehle:\ncmd+c\ncmd+v\ncmd+q", "schreib Meine Liste:\n- cmd+a\n- delete", "tippe 2 Zum Beenden:\ncmd+q\nSchluss"):
+    s, cua, m, aus, f = baue(NAMEN, text + "\nfertig", "fertig"); s.befehl("x")
+    assert not tasten(cua) and "cmd+" in "".join(k["text"] for w, k in cua.taten if w == "type_text"), (text, cua.taten)
+# 61) ins_feld: kommt der Klick nicht an oder liegt der Fokus im Dokument, kein cmd+a und kein Text; Webfeld und Feld ohne Dokument daneben werden gesetzt
+def leiste(fokus=None, noop=False, web=False, dokument=True):
+    s, cua, m, aus, _ = baue([], "ersetze 1 24\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXComboBox", "Schriftgröße", 120, 100, in_web_content=web)]
+    if dokument: cua.elemente.append(el(2, "AXTextArea", "Text", 120, 200, 300, 100))
+    als_app(s, "TextEdit"); s.fokus_rolle = lambda pid: fokus; alt = s.c
+    s.c = lambda w, **k: {"structuredContent": {"effect": "suspected_noop"}} if w == "click" and noop else alt(w, **k)
+    s.befehl("x"); return [w for w, _ in cua.taten], tasten(cua)
+assert leiste(noop=True) == ([], []) and leiste(fokus="AXTextArea") == (["click"], []), (leiste(noop=True), leiste(fokus="AXTextArea"))
+assert leiste(fokus="AXComboBox")[0] == ["click", "hotkey", "type_text", "press_key"]
+assert leiste(web=True)[0] == ["set_value"] and leiste(dokument=False)[0] == ["set_value"]
+# 62) Ruecknahme: ein als gescheitert gemeldetes Verschieben, das doch wirkte, laege obenauf -> kein cmd+z ohne Modell
+s, cua, m, aus, _ = baue([], "zieh 1 3\nfertig", "zieh 2 3\nfertig", "fertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c; z = []
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b.txt", 100, 140, 300, 20), el(3, "AXCell", "Ablage", 100, 170, 300, 20)]
+def c(w, **k):
+    if w == "drag":
+        z.append(1); cua.elemente[len(z)]["label"] = f"weg{len(z)}"
+        if len(z) == 2: return {"isError": True, "structuredContent": {"code": "timeout"}}
+    return alt(w, **k)
+s.c = c; s.befehl("leg a und b in die Ablage"); s.befehl("hol es zurück"); assert ["cmd", "z"] not in tasten(cua), (s.zurueck, cua.taten)
+# 63) "hol das Angebot zurueck" nach "zieh Notiz auf Angebote": das Ziel ist nicht das Ding
+for satz, rueck in (("hol das Angebot zurück", False), ("hol die Notiz zurück", True)):
+    s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    cua.elemente += [el(1, "AXCell", "Notiz.txt", 100, 110, 300, 20), el(2, "AXCell", "Angebote", 100, 140, 300, 20)]
+    def c(w, alt=alt, cua=cua, **k):
+        if w == "drag": cua.elemente[1]["label"] = "weg"
+        return alt(w, **k)
+    s.c = c; s.befehl("leg die Notiz zu den Angeboten"); s.befehl(satz); assert (["cmd", "z"] in tasten(cua)) is rueck, (satz, cua.taten)
+# 64) Kopie-Sperre: nach erschienener Kopie haelt ein Ordnerwechsel nichts mehr auf; nur im Finder; "schreib duplizieren" ist keine Ausnahme
+for folge, app2, geht in (("weiter", "", True), ("app Probe\nschreib x", "Probe", True), ("schreib duplizieren", "", False)):
+    s, cua, m, aus, _ = baue([], f"taste cmd+d\n{folge}", "taste cmd+shift+n\nfertig", "fertig", "fertig"); alt = s.c; wo = {"titel": "A", "app": "Finder"}
+    cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20)]
+    def c(w, alt=alt, cua=cua, wo=wo, app2=app2, **k):
+        r = alt(w, **k)
+        if w == "list_windows": r["structuredContent"]["windows"][0].update(app_name=wo["app"], title=wo["titel"])
+        if w == "hotkey" and k["keys"] == ["cmd", "d"] and folge == "weiter": cua.elemente.append(el(2, "AXCell", "a Kopie.txt", 100, 140, 300, 20))
+        if w == "launch_app": wo.update(app=app2); return {"structuredContent": {"pid": 7}}
+        return r
+    s.c = c; S.app_pfad, ap = lambda n: "/Applications/x.app", S.app_pfad
+    if folge == "weiter":
+        def c2(w, c=c, wo=wo, **k):
+            if w == "hotkey" and k["keys"] == ["cmd", "shift", "n"]: pass
+            return c(w, **k)
+        alt_s = s.strom
+        def strom(n, *a, alt_s=alt_s, wo=wo, **k):
+            if len(m.anfragen) == 1: wo["titel"] = "B"   # der Nutzer / das Modell ist jetzt in einem anderen Ordner
+            return alt_s(n, *a, **k)
+        s.strom = strom
+    s.befehl("dupliziere a und leg hier einen neuen Ordner an"); S.app_pfad = ap
+    tat = ["cmd", "shift", "n"] in tasten(cua) if folge == "weiter" else any(w == "type_text" for w, _ in cua.taten)
+    assert tat is geht, (folge, cua.taten, [txt(x[-1])[-150:] for x in m.anfragen])
+# 65) Menuepunkt berichtigt zu einem mit "…": danach keine Nummern mehr; dialog_kommt gilt fuer zieh und klick, naechste Runde wieder nicht
+s, cua, m, aus, _ = baue(NAMEN, "menue Ablage > Speichern unter\ntippe 2 Name\nfertig", "fertig", "fertig"); alt = s.c
+def c(w, **k):
+    if w == "invoke_menu" and k["path"][1] == "Speichern unter": return {"isError": True, "structuredContent": {"code": "tool_invocation_failed"}, "content": [{"type": "text", "text": 'invoke_menu: path segment 1 "Speichern unter" was not found.  Items there: "Sichern unter …", "Schließen"\nNext.'}]}
+    return alt(w, **k)
+s.c = c; s.befehl("x"); assert [w for w, _ in cua.taten] == ["invoke_menu"] and "Liste des Dialogs" in txt(m.anfragen[1][-1]), cua.taten
+for befehl in ("klick 1", "zieh 1 2", "doppel 1"):
+    s, cua, m, aus, _ = baue(NAMEN, f"menue Ablage > Öffnen …\n{befehl}\nfertig", "klick 1\nfertig", "fertig"); s.befehl("x")
+    assert [w for w, _ in cua.taten] == ["invoke_menu", "click"], (befehl, cua.taten)
+# 66) Ins Terminal: Wortgrenzen; auch "fenster" nicht; wer schon dort ist, darf
+for satz, will in (("starte den Server", False), ("Wie war der Test heute", False), ("Führ mich durch die Bilder aus dem Urlaub", False), ("Leg den Ordner Build an", False), ("installier das", True), ("leg ein Shellskript an", True),
+                   ("lies die Installationsanleitung", False), ("öffne das Manuskript", False), ("schau im Angebot nach dem Preis", False)):
+    assert bool(S.TERMINALWUNSCH.search(satz)) is will, satz
+for satz, app_, geht in (("zeig mir das Angebot", "iTerm2", False), ("wechsle ins Terminal", "iTerm2", True), ("zeig mir das", "Vorschau", True)):
+    s, cua, m, aus, _ = baue(NAMEN, "fenster 9\nfertig", "fertig"); alt = s.c
+    def c(w, alt=alt, app_=app_, **k):
+        r = alt(w, **k)
+        if w == "list_windows" and k.get("on_screen_only") is False: r["structuredContent"]["windows"][0]["app_name"] = app_
+        return r
+    s.c = c; s.befehl(satz); assert any(d.get("aktion", "").startswith("fenster") for d in aus) is geht, (satz, aus)
+# schon im Terminal (start_app): app Terminal geht
+s, cua, m, aus, _ = baue(NAMEN, "app Terminal\nfertig", "fertig"); als_app(s, "Terminal"); s.prog = (time.time(), [("Terminal", dict(title="x"))]); alt = s.c
+S.app_pfad, ap = lambda n: "/Applications/Terminal.app", S.app_pfad
+s.c = lambda w, alt=alt, **k: {"structuredContent": {"pid": 7}} if w == "launch_app" else alt(w, **k)
+s.befehl("zeig mir das Angebot"); assert any(d.get("aktion") == "app Terminal" for d in aus), aus; S.app_pfad = ap
+# 67) Auswahlwahl: ganze Woerter; ein Wert ohne Wortzeichen berichtigt nichts
+assert S.passender("8", ["18", "24"]) is None and S.passender("1", ["Seite 10"]) is None and S.passender("(…)", ["Alpha"]) is None and S.passender("24", ["18", "24 pt"]) == "24 pt"
+# 68) Auch Textbefehle werden nach JE_ANTWORT angehalten
+alt_, S.JE_ANTWORT = S.JE_ANTWORT, 5
+s, cua, m, aus, _ = baue(NAMEN, "".join(f"schreib zeile{i}\n" for i in range(12)) + "fertig", "fertig"); s.befehl("x")
+assert len([1 for w, _ in cua.taten if w == "type_text"]) == 5 and "angehalten" in txt(m.anfragen[1][-1]), cua.taten; S.JE_ANTWORT = alt_
+# 69) Wertfrage: eine andere Listenzeile belegt nichts; nur eines von zwei Dingwoertern sichtbar -> anhalten
+for extra, antwort, halt in ((el(2, "AXCell", "Rex - Hund, Box Alpha", 100, 140), "Sie sitzt in Box Alpha.", True),
+                             (dict(element_index=9, role="AXStaticText", value="Box Alpha", parent_index=0, frame=dict(x=400, y=110, w=300, h=20)), "Sie sitzt im Haus Alpha.", True),
+                             (dict(element_index=9, role="AXStaticText", value="Box Alpha", parent_index=0, frame=dict(x=400, y=110, w=300, h=20)), "Sie sitzt in Box Alpha.", False)):
+    s, cua, m, aus, _ = baue([], f"sag {antwort}\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXCell", "Minka - Katze", 100, 110), extra]
+    s.befehl("In welcher Box sitzt Minka?"); assert any("stehen im Eintrag" in txt(x[-1]) for x in m.anfragen) is halt, (extra, aus)
+# 70) "return schon gedrueckt" gilt nur unmittelbar nach dem Auswahlfeld
+s, cua, m, aus, _ = baue([], "ersetze 1 24\ntaste tab\ntaste return\nfertig", "fertig"); cua.elemente += [el(1, "AXComboBox", "Schriftgröße", 120, 100), el(2, "AXTextArea", "Text", 120, 200, 300, 100)]
+als_app(s, "TextEdit"); s.befehl("x"); assert tasten(cua).count("return") == 2, cua.taten
+
+# 71) Schreibschutz: was darf an die Stelle von was; wohin soll das Neue
+alt_t = "Liebe Frau Beispiel,\nder Termin ist am Montag um zehn Uhr.\nViele Grüße\nTestbüro"
+for satz, neu, darf in (
+    ("schreib unten eine Antwort dass es klappt", "Das klappt.", False), ("häng an: bis bald", "bis bald", False), ("fass das zusammen", "Termin Montag.", False),
+    ("schreib dazu dass wir nichts ändern", "Wir ändern nichts.", False), ("antworte ohne etwas zu löschen", "Ja.", False), ("schreib folgenden Text: bitte alles löschen", "bitte alles löschen", False),
+    ("schreib eine neue erste Zeile", "Einkauf", False), ("schreib unten um 18 Uhr Treffen", "Treffen 18 Uhr", False), ("lösch nichts, schreib nur ja", "ja", False),
+    ("ersetz Montag durch Dienstag", "Dienstag", False), ("ersetz Montag durch Dienstag", alt_t.replace("Montag", "Dienstag"), True), ("lösch die zweite Zeile", alt_t.replace("der Termin ist am Montag um zehn Uhr.\n", ""), True),
+    ("lösch alles bis auf die Anrede", "Liebe Frau Beispiel,", True), ("ersetz den ganzen Text durch Hallo", "Hallo", True), ("lösch alles und schreib Hallo", "Hallo", True),
+    ("schreib das neu", "Kurz: Montag.", True), ("mach den Text förmlicher", "Sehr geehrte Damen und Herren.", True), ("übersetz das ins Englische", "See you Monday.", True),
+    ("schreib alles Gute zum Geburtstag", "Alles Gute!", False), ("schreib unten dass alle kommen", "Alle kommen.", False), ("lösch den ganzen letzten Satz", "x", False), ("lösch den ganzen Absatz", "x", False),
+    ("korrigier die Rechtschreibung", alt_t.replace("Uhr", "Uhr!"), True), ("unten anhängen", alt_t + "\nPS: ja", True), ("lösch den ganzen Text", "", True), ("lösch den letzten Absatz", "Liebe Frau Beispiel,", True)):
+    assert S.darf_ersetzen(alt_t, neu, satz) is darf, (satz, neu)
+assert S.darf_ersetzen("Name:\nOrt:", "Name: Erika\nOrt:", "trag Erika ein") and S.darf_ersetzen("Birne\nApfel", "Apfel\nBirne", "sortier die Liste") and S.darf_ersetzen("a b", "b a", "dreh das") and not S.darf_ersetzen("a b", "b a", "antworte unten") and not S.darf_ersetzen("a b c", "a c", "schreib d")
+assert S.darf_ersetzen("", "x", "antworte") and S.darf_ersetzen("  \n", "x", "antworte")
+for satz, wo in (("Schreib unten eine Antwort dass wir kommen", "ende"), ("Häng unten an: Viele Grüße", "ende"), ("Häng an: bis bald", "ende"), ("schreib darunter Danke", "ende"), ("Antworte, dass es passt", "ende"),
+                 ("Schreib ganz oben eine neue erste Zeile", "anfang"), ("setz oben das Datum", "anfang"),
+                 ("Schreib unter die zweite Zeile Milch", None), ("Trag unten bei Name Erika ein", None), ("Lösch die erste Zeile", None), ("Ersetz unten Montag durch Dienstag", None),
+                 ("Schreib folgenden Text: unten ist die Liste", None), ("Schreib, dass er oben wohnt", None)):
+    assert S.stelle_im_dokument(satz) == wo, (satz, S.stelle_im_dokument(satz))
+# Kopie da, dann in derselben Antwort in einen anderen Ordner: dort haelt die Sperre nichts auf
+s, cua, m, aus, _ = baue([], "taste cmd+d\noeffne 1\ntaste cmd+shift+n\nfertig", "fertig", "fertig"); alt = s.c; wo = {"titel": "A"}
+cua.elemente += [el(1, "AXCell", "b", 100, 110, 300, 20)]
+def c(w, alt=alt, cua=cua, wo=wo, **k):
+    r = alt(w, **k)
+    if w == "list_windows": r["structuredContent"]["windows"][0].update(app_name="Finder", title=wo["titel"])
+    if w == "hotkey" and k["keys"] == ["cmd", "d"]: cua.elemente.append(el(2, "AXCell", "b Kopie", 100, 140, 300, 20))
+    if w in ("click", "double_click") or w == "invoke_menu": wo["titel"] = "b"
+    return r
+s.c = c; s.befehl("dupliziere b, öffne b und leg dort einen neuen Ordner an"); assert ["cmd", "shift", "n"] in tasten(cua), (cua.taten, [txt(x[-1])[-200:] for x in m.anfragen])
+# genannte Woerter duerfen weg, Komparative meinen Umschreiben, Stellenangaben positionieren nicht blind
+assert S.darf_ersetzen("Treffen Montag um zehn", "Treffen Dienstag um zehn", "setz Dienstag, wo Montag steht") and not S.darf_ersetzen("Treffen Montag um zehn", "Treffen um zehn", "schreib hinter Montag Dienstag")
+assert S.darf_ersetzen("Komm sofort her.", "Magst du herkommen?", "formulier das höflicher")
+assert not S.darf_ersetzen("Treffen Montag um zehn", "Montag passt.", "antworte, Montag passt")
+for satz in ("ergänz die erste Zeile um Berlin", "Häng an den ersten Punkt ein heute an", "schreib oben in die erste Zeile Berlin"): assert S.stelle_im_dokument(satz) is None, satz
+assert S.PLATZHALTER.fullmatch("____") and S.PLATZHALTER.fullmatch("[Datum]") and not S.PLATZHALTER.fullmatch("Montag")
+# 72) Ablauf am Dokument
+def doc(satz, *antworten, app="TextEdit", wert="Hallo Testbüro\nbis Montag", rolle="AXTextArea", markiert=True, **k):
+    s, cua, m, aus, _ = baue([], *antworten, "fertig", "fertig"); cua.elemente += [el(1, rolle, "Text", 120, 100, 300, 200, value=wert, **k)]
+    als_app(s, app); s.markiere = lambda pid, t: markiert; s.befehl(satz)
+    return [(w, k.get("keys") or k.get("key") or k.get("text") or k.get("value")) for w, k in cua.taten], s, cua, m
+# ersetze mit nur dem Neuen: nie set_value; ohne eigenes Schreiben als Einfuegen am Ende
+t, s, cua, m = doc("schreib unten eine Antwort dass es passt", "ersetze 1 Es passt.\nfertig")
+assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\nEs passt.")], t
+t, *_ = doc("fass das zusammen", "ersetze 1 Kurz: Montag.\nfertig"); assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\nKurz: Montag.")], t
+# nach eigenem Schreiben ist ersetze mit nur dem Neuen abgewiesen
+t, s, cua, m = doc("schreib unten Ja", "schreib Ja\nersetze 1 Ja\nfertig"); assert not [x for x in t if x[0] == "set_value"] and "Vorhandenes verloren" in txt(m.anfragen[1][-1]), t
+# ersetze, das das halbe Dokument wiederholt, wird nie angehaengt; markierter Platzhalter und genanntes Wort werden ueberschrieben
+t, s, cua, m = doc("fass das zusammen", "ersetze 1 Hallo Testbüro\nbis Dienstag\nfertig"); assert not t and "markiere ALT" in txt(m.anfragen[1][-1]), t
+for satz, stelle in (("trag das Datum ein", "____"), ("setz Freitag, wo Montag steht", "Montag")):
+    t, *_ = doc(satz, f"markiere {stelle}\nschreib X\nfertig"); assert t == [("type_text", "X")], (satz, t)
+# Positionierung: unten -> cmd+down vor jedem schreib, der Umbruch nur beim ersten; oben -> Umbruch davor
+t, *_ = doc("häng unten an: Gruß", "schreib Gruß\nschreib Zwei\nfertig"); assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\nGruß"), ("hotkey", ["cmd", "down"]), ("type_text", "Zwei")], t
+t, *_ = doc("schreib ganz oben Liste", "schreib Liste\nfertig"); assert t == [("hotkey", ["cmd", "up"]), ("type_text", "\n"), ("press_key", "left"), ("type_text", "Liste")], t
+t, *_ = doc("schreib unten Gruß", "tippe 1 Gruß\nfertig", wert="x\n"); assert t == [("hotkey", ["cmd", "down"]), ("type_text", "Gruß")], t
+# markiert, um dahinter zu schreiben: die Markierung wird aufgehoben, nicht ueberschrieben
+t, *_ = doc("schreib dahinter Gruß", "markiere bis Montag\nschreib Gruß\nfertig"); assert ("press_key", "right") in t and t.index(("press_key", "right")) < t.index(("type_text", "\nGruß")), t
+t, *_ = doc("schreib ein PS", "markiere bis Montag\ntippe 1 PS\nfertig"); assert t == [("press_key", "right"), ("type_text", "PS")], t
+# verlangtes Ersetzen: die Markierung bleibt und wird ueberschrieben, auch mit ersetze N
+for folge in ("schreib Dienstag", "tippe 1 Dienstag", "ersetze 1 Dienstag"):
+    t, *_ = doc("ersetz Montag durch Dienstag", f"markiere Montag\n{folge}\nfertig"); assert t == [("type_text", "Dienstag")], (folge, t)
+# cmd+a und dann schreiben/einfuegen/loeschen
+t, *_ = doc("schreib unten Gruß", "taste cmd+a\nschreib Gruß\nfertig"); assert t[:2] == [("hotkey", ["cmd", "a"]), ("press_key", "right")], t
+t, s, cua, m = doc("schreib Gruß dazu", "taste cmd+a\ntaste delete\nschreib Gruß\nfertig"); assert ("press_key", "delete") not in t and "nichts gelöscht" in txt(m.anfragen[1][-1]), t
+for satz, folge in (("lösch den ganzen Text", "taste delete"), ("schreib alles neu: Hallo", "schreib Hallo"), ("ersetz den ganzen Text durch Hallo", "schreib Hallo")):
+    t, *_ = doc(satz, f"taste cmd+a\n{folge}\nfertig"); assert ("press_key", "right") not in t and len(t) == 2, (satz, t)
+# Klick hebt die Markierung auf; Kopieren laesst sie
+t, *_ = doc("x", "taste cmd+a\nklick 1\nschreib y\nfertig"); assert ("press_key", "right") not in t, t
+t, *_ = doc("schreib ein y dazu", "taste cmd+a\ntaste cmd+b\nschreib y\nfertig"); assert ("press_key", "right") in t, t
+# Gegenbeispiele: leeres Dokument, Chat, Webfeld in einem Programm, Suchfeld, Formularfeld
+t, *_ = doc("schreib unten Hallo", "ersetze 1 Hallo\nfertig", wert=""); assert t == [("set_value", "Hallo")], t
+for app_ in ("Nachrichten", "Probe", "Numbers", "Microsoft Excel"):
+    t, *_ = doc("schreib unten Hallo", "ersetze 1 Hallo\nfertig", app=app_); assert t == [("set_value", "Hallo")], (app_, t)
+t, *_ = doc("such Quitte", "taste cmd+f\nschreib Quitte\nfertig"); assert ("hotkey", ["cmd", "down"]) not in t and ("press_key", "right") not in t, t
+t, *_ = doc("trag Ort ein", "ersetze 1 Musterstadt\nfertig", rolle="AXTextField", wert="alt"); assert t == [("set_value", "Musterstadt")], t
+# die Nummer des Textfelds wechselt mit seinem Inhalt (Name = Inhalt): das Original bleibt trotzdem bekannt
+s, cua, m, aus, _ = baue([], "schreib Grus\nweiter", "ersetze 2 Hallo\\nGruß\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Hallo", 120, 100, 300, 200, value="Hallo")]
+als_app(s, "TextEdit"); alt = s.c
+def c(w, alt=alt, cua=cua, **k):
+    if w == "type_text": cua.elemente[1].update(value="Hallo\nGrus", label="Hallo Grus")
+    return alt(w, **k)
+s.c = c; s.befehl("schreib Gruß dazu"); assert ("set_value", "Hallo\nGruß") in [(w, k.get("value")) for w, k in cua.taten], (cua.taten, [txt(x[-1])[-300:] for x in m.anfragen])
+# eigenes Geschriebenes zaehlt nicht zum Original: ein berichtigendes ersetze danach ist erlaubt
+s, cua, m, aus, _ = baue([], "schreib Grus\nersetze 1 Hallo\\nGruß\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Hallo")]
+als_app(s, "TextEdit"); alt = s.c
+def c(w, alt=alt, cua=cua, **k):
+    if w == "type_text": cua.elemente[1]["value"] = "Hallo\nGrus"
+    return alt(w, **k)
+s.c = c; s.befehl("schreib Gruß dazu"); assert ("set_value", "Hallo\nGruß") in [(w, k.get("value")) for w, k in cua.taten], cua.taten
+# Klappfenster (Name beim Sichern) und Fokus in einem anderen Feld: kein Schutz, cmd+a ersetzt den Namen wie gewollt
+for extra, fokus in (([el(5, "AXPopover", "", 100, 60)], None), ([], "AXTextField")):
+    s, cua, m, aus, _ = baue([], "taste cmd+a\nschreib Neu\nfertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Alt"), *extra]
+    als_app(s, "TextEdit"); s.fokus_rolle = lambda pid, f=fokus: f; s.befehl("sichere das unter Neu"); assert ("press_key", "right") not in [(w, k.get("key")) for w, k in cua.taten], cua.taten
+# was Jarvis selbst eben schrieb, darf ein "nein" wieder ersetzen
+s, cua, m, aus, _ = baue([], "schreib Freitag passt uns sehr gut\nfertig", "fertig", "ersetze 1 Mittwoch\nfertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="")]
+als_app(s, "TextEdit"); s.befehl("schreib Freitag passt uns sehr gut"); cua.elemente[1]["value"] = "Freitag passt uns sehr gut"; s.befehl("nein, schreib Mittwoch"); assert ("set_value", "Mittwoch") in [(w, k.get("value")) for w, k in cua.taten], cua.taten
+# cmd+v ohne Oeffnen des genannten Ordners bleibt gesperrt
+s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+c\nklick 2\ntaste cmd+v\nfertig", "taste cmd+v\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "Archiv", 100, 140, 300, 20)]
+s.befehl("kopier a in den Ordner Archiv"); assert ["cmd", "v"] not in tasten(cua) and "bleibt gesperrt" in txt(m.anfragen[2][-1]), (cua.taten, txt(m.anfragen[2][-1]))
+# 73) Papierkorb als Ziehziel ausser Sicht: klick und cmd+delete statt Ziehen; die Datei muss dann markiert sein
+for markiert_nach in (True, False):
+    s, cua, m, aus, _ = baue([], "zieh 1 2\nfertig", "fertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(5, "AXOutline", "Seitenleiste", 100, 60, 100, 500), dict(el(6, "AXCell", "Papierkorb", 100, 900, 100, 20), parent_index=5)]
+    def c(w, alt=alt, cua=cua, ok=markiert_nach, **k):
+        if w == "click" and ok: cua.elemente[1]["selected"] = True
+        return alt(w, **k)
+    s.c = c; s.befehl("leg a in den Papierkorb")
+    assert not drags(cua) and (["cmd", "delete"] in tasten(cua)) is markiert_nach, (markiert_nach, cua.taten, [txt(x[-1])[-200:] for x in m.anfragen])
+# 74) Loeschtaste noch einmal: nie eine andere Datei, die der Satz nicht nennt; "alle" und beide genannt gehen
+for satz, geht in (("leg a in den Papierkorb", False), ("leg alle Dateien in den Papierkorb", True), ("leg a und b in den Papierkorb", True)):
+    s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+delete\nweiter", "klick 2\ntaste cmd+delete\nfertig", "fertig"); als_app(s, "Finder"); alt = s.c
+    cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b.txt", 100, 140, 300, 20)]
+    def c(w, alt=alt, cua=cua, **k):
+        if w == "click":
+            for e in cua.elemente[1:]: e["selected"] = k.get("element_token", "").endswith(f":{e['element_index']}")
+        return alt(w, **k)
+    s.c = c; s.befehl(satz); assert tasten(cua).count(["cmd", "delete"]) == 1 + geht, (satz, cua.taten)
+# 75) Info-Fenster des Finders: cmd+w als Klick auf seinen Schliessknopf
+s, cua, m, aus, _ = baue(["Feld Name"], "taste cmd+w\nfertig", "fertig"); als_app(s, "Finder"); alt = s.c
+cua.elemente.append(el(3, "AXButton", "", 105, 55, 14, 14, subrole="AXCloseButton"))
+def c(w, alt=alt, **k):
+    r = alt(w, **k)
+    if w == "list_windows": r["structuredContent"]["windows"][0]["title"] = "Infos zu „a“"
+    return r
+s.c = c; s.befehl("schließ das Infofenster"); assert [w for w, _ in cua.taten] == ["click"], cua.taten
+# 76) Terminal: "\\n" in Anfuehrungszeichen bleibt Teil des Befehls
+s, cua, m, aus, _ = baue(["Feld Shell"], 'schreib printf "a\\nb"\nfertig', "fertig"); cua.elemente[1].update(role="AXTextArea", value="% "); als_app(s, "Terminal"); s.befehl("x")
+assert [k["text"] for w, k in cua.taten if w == "type_text"] == ['printf "a\\nb"'], cua.taten
+# 77) Menuepunkt mit anderem Verb
+assert S.anderer_punkt(["Ablage", "Alias erstellen"], 'path segment 1 "x" was not found. Items there: "Alias erzeugen", "Ablegen"\n') == ["Ablage", "Alias erzeugen"]
+# 78) Finder-Liste: Datum und Groesse aus den observations hinter dem Namen, die Art nicht
+s, cua, m, aus, _ = mit("Finder", [], "fertig", obs=[dict(role="AXStaticText", label=x, parent_index=1) for x in ("27.12.2026, 09:10", "20 Byte", "Reiner Text")])
+cua.elemente += [el(1, "AXRow", "", 100, 110, 400, 20), dict(el(2, "AXCell", "a.txt", 100, 110, 200, 20), parent_index=1)]
+z = next(z for z in s.blick().zeilen.values() if "a.txt" in z); assert "Byte" not in z, z
+s.werte = True; v = s.blick(); z = next(z for z in v.zeilen.values() if "a.txt" in z); assert "(27.12.2026, 09:10, 20 Byte)" in z and "Reiner" not in z, v.zeilen
+# 79) zwei passende Menuepunkte: der mit denselben Woertern; "unten" laesst das Alte oben
+assert S.anderer_punkt(["Ablage", 'Komprimieren "Belege"'], 'path segment 1 "x" not found. Items there: "Komprimieren", "„Belege“ komprimieren"\n') == ["Ablage", "„Belege“ komprimieren"]
+assert S.an_der_stelle("A b", "A b\nNeu", "ende") and not S.an_der_stelle("A b", "Neu\nA b", "ende") and S.an_der_stelle("A b", "Neu\nA b", "anfang") and S.an_der_stelle("A b", "x", None)
+# cmd+delete direkt nach dem Klick: erst wenn die Markierung da ist
+s, cua, m, aus, _ = baue([], "klick 1\ntaste cmd+delete\nfertig", "fertig"); als_app(s, "Finder"); alt = s.c; n = []
+cua.elemente += [el(1, "AXCell", "a.txt", 100, 110, 300, 20), el(2, "AXCell", "b.txt", 100, 140, 300, 20, selected=True)]
+def c(w, alt=alt, cua=cua, **k):
+    if w == "get_window_state" and klicks(cua):
+        n.append(1)
+        if len(n) > 2: cua.elemente[1]["selected"], cua.elemente[2]["selected"] = True, False
+    return alt(w, **k)
+s.c = c; s.befehl("leg a in den Papierkorb"); assert ["cmd", "delete"] in tasten(cua) and len(n) > 2, (cua.taten, n)
+# 80) eine Markierung wird bei "antworte"/"unten" nie ueberschrieben, auch wenn das Neue sie wiederholt; verlangtes Ersetzen bleibt
+t, *_ = doc("häng unten an: Hallo zusammen", "markiere Hallo\nschreib Hallo zusammen\nfertig"); assert t[0] == ("press_key", "right") and ("hotkey", ["cmd", "down"]) in t, t
+t, *_ = doc("ersetz Hallo durch Hallo zusammen", "markiere Hallo\nschreib Hallo zusammen\nfertig"); assert t == [("type_text", "Hallo zusammen")], t
+# 81) Aendern nur mit dem Verb selbst; "die ganze Mail" nur mit Aenderungsverb; Inhalt nach "ich" ist Diktat
+for satz, darf in (("Antworte ihr, ich war kürzlich dort", False), ("Schreib dazu das Kürzel TB", False), ("Häng an, der Übersetzer kommt", False), ("Fass die ganze Mail zusammen und schreib es hin", False),
+                   ("Antworte ihm, ich kürze das Treffen", False), ("Antworte unten, ich übersetze dir das Protokoll morgen", False), ("schreib unten bis in Kürze", False), ("schreib unten den Ordner dazu", False),
+                   ("Fass das zusammen und schreib es.", False), ("Lösch das", False), ("kürz das", True), ("mach das Dokument leer", True), ("lösch den Entwurf", True), ("schreib den ganzen Text neu", True), ("überarbeite den Text", True)):
+    assert S.darf_ersetzen(alt_t, "x", satz) is darf, satz
+for satz in ("schreib unten den Ordner dazu", "ich war kürzlich krank", "anstatt zu kommen", "die Übersetzung liegt bei"): assert not S.AENDERN.search(satz), satz
+for satz, wo in (("Schreib am Anfang war es schwer", None), ("Schreib ich warte auf deine Antwort", None), ("Schreib siehe unten", None), ("Schreib häng die Wäsche an", None), ("Tipp Antwort folgt", None),
+                 ("Schreib das Formular ist oben", None), ("Füg unten die Adresse ein", "ende"), ("Schreib unten den Ordner dazu", "ende"), ("Öffne TextEdit und schreib unten Ja", "ende"), ("Schreib das ans Ende", "ende")):
+    assert S.stelle_im_dokument(satz) == wo, (satz, S.stelle_im_dokument(satz))
+# Terminal weiter nur mit Auftrag; Mail und Outlook ohne Schreibschutz (dort kaeme "unten" hinter die Signatur)
+assert not S.SCHREIBAPPS.search("Mail") and not S.SCHREIBAPPS.search("Microsoft Outlook") and S.SCHREIBAPPS.search("TextEdit")
+# Programmwechsel in derselben Antwort: das Dokument des neuen Fensters ist geschuetzt, obwohl das Modell es noch nicht kennt
+s, cua, m, aus, _ = baue(NAMEN, "app TextEdit\ntaste cmd+a\nschreib Neu\nfertig", "fertig", "fertig"); alt = s.c; wo = []
+def c(w, alt=alt, cua=cua, wo=wo, **k):
+    if w == "launch_app": wo.append(1); cua.elemente[:] = cua.elemente[:1] + [el(77, "AXTextArea", "Text", 120, 100, 300, 200, value="Notizen:")]; return {"structuredContent": {"pid": 7}}
+    r = alt(w, **k)
+    if w == "list_windows" and wo: r["structuredContent"]["windows"][0]["app_name"] = "TextEdit"
+    return r
+ap, S.app_pfad = S.app_pfad, lambda n: "/Applications/TextEdit.app"
+s.c = c; s.befehl("öffne TextEdit und schreib unten Neu"); S.app_pfad = ap; assert ["cmd", "a"] in tasten(cua) and "right" in tasten(cua), cua.taten
+# Menuepunkt ohne Wirkung bleibt der Menuepunkt: danach keine Nummern
+s, cua, m, aus, _ = baue(NAMEN, "menue Ablage > Sichern unter …\ntippe 2 Name\nfertig", "fertig", "fertig"); alt = s.c
+s.c = lambda w, alt=alt, **k: (alt(w, **k), {"structuredContent": {"effect": "suspected_noop"}})[1] if w == "invoke_menu" else alt(w, **k)
+s.befehl("x"); assert [w for w, _ in cua.taten] == ["invoke_menu"] and any("Sichern unter …" in d.get("aktion", "") for d in aus), (cua.taten, aus)
+# auch ueber Menue und Umschalt-Pfeil markiert bleibt Vorhandenes stehen
+for folge in ("menue Bearbeiten > Alles auswählen\ntaste delete", "taste cmd+a\nmenue Bearbeiten > Löschen", "taste cmd+shift+down\ntaste delete"):
+    t, s, cua, m = doc("schreib unten Gruß", folge + "\nfertig"); assert not [x for x in t if x[1] == "delete" or x[0] == "invoke_menu"] and "nichts gelöscht" in txt(m.anfragen[1][-1]), (folge, t)
+for taste in ("space", "return"):
+    t, *_ = doc("schreib ein y dazu", f"taste cmd+a\ntaste {taste}\nfertig"); assert t[1:] == [("press_key", "right"), ("press_key", taste)], t
+# cmd+v: Markierung aufheben, und "unten" mit Umbruch
+t, *_ = doc("füg unten die Adresse ein", "taste cmd+v\nfertig"); assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\n"), ("hotkey", ["cmd", "v"])], t
+t, *_ = doc("schreib Gruß dazu", "taste cmd+a\ntaste cmd+v\nfertig"); assert t[1] == ("press_key", "right"), t
+# Fokus nachweislich anderswo oder Eingabe ins Suchfeld: keine Marke
+s, cua, m, aus, _ = baue([], "schreib x\nfertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Alt")]; als_app(s, "TextEdit"); s.fokus_rolle = lambda pid: "AXTextField"
+s.befehl("schreib unten x"); assert ["cmd", "down"] not in tasten(cua), cua.taten
+t, *_ = doc("schreib unten x", "taste cmd+l\nschreib x\nfertig"); assert ("hotkey", ["cmd", "down"]) not in t, t
+# Klick in ein Feld neben dem Dokument, Fokus danach zurueck: die Markierung im Dokument bleibt geschuetzt
+for zurueck in ("taste escape", "taste tab", "taste return"):
+    s, cua, m, aus, _ = baue([], f"klick 2\n{zurueck}\ntaste cmd+a\nschreib Gruß\nfertig", "fertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 200, 300, 200, value="Alt"), el(2, "AXTextField", "Ort", 120, 100, 300, 20)]
+    als_app(s, "TextEdit"); s.befehl("schreib unten Gruß"); assert "right" in tasten(cua), (zurueck, cua.taten)
+# "ueberarbeite" mit genannter Stelle oder Verneinung gibt nicht das ganze Dokument frei
+for satz in ("Überarbeite das Ende", "Überarbeite den Text im zweiten Absatz", "Bitte überarbeite das nicht, schreib unten Ja"):
+    assert not S.darf_ersetzen(alt_t, "x", satz), satz
+# tippe in ein Feld neben dem Dokument stellt keine Marke im Dokument
+s, cua, m, aus, _ = baue([], "tippe 2 x\nfertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 200, 300, 200, value="Alt"), el(2, "AXTextField", "Ort", 120, 100, 300, 20)]
+als_app(s, "TextEdit"); s.befehl("trag unten x ein"); assert ["cmd", "down"] not in tasten(cua), cua.taten
+# selbst Geschriebenes ist ohne "nein" oder Aenderungswunsch weiter geschuetzt
+s, cua, m, aus, _ = baue([], "ersetze 1 Kurz\nfertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Freitag passt uns sehr gut")]
+als_app(s, "TextEdit"); s.geschrieben = (time.time(), ["Freitag passt uns sehr gut"]); s.befehl("fass das zusammen"); assert "set_value" not in [w for w, _ in cua.taten], cua.taten
+# Auswahlfeld: Return nur, wenn der Fokus noch im Feld ist
+s, cua, m, aus, _ = baue([], "ersetze 1 24\nfertig", "fertig"); cua.elemente += [el(1, "AXComboBox", "Schriftgröße", 120, 100), el(2, "AXTextArea", "Text", 120, 200, 300, 100)]
+als_app(s, "TextEdit"); n = []; s.fokus_rolle = lambda pid: (n.append(1), "AXComboBox" if len(n) == 1 else "AXTextArea")[1]; s.befehl("x"); assert "return" not in tasten(cua), cua.taten
+# "hol das Angebot zurueck" meint nicht die Notiz, die in "Angebote" liegt
+for satz, geht in (("hol das Angebot zurück", False), ("hol die Notiz zurück", True)):
+    s, cua, m, aus, _ = baue([], "fertig", "fertig"); n = []; s.zurueck = (time.time(), None, ["zieh „Notiz“ auf „Angebote“", "zieh „Angebotsliste“ auf „Ablage“"])
+    s.nimm_zurueck = lambda a, v, *x: (n.append(1), v)[1]; s.befehl(satz); assert bool(n) is geht, (satz, n)
+# im Dialog und im Klappfenster gibt es kein Dokument
+for dialog, alle, da in ((None, [], 1), (True, [], 0), (None, [{"role": "AXPopover"}], 0)):
+    v = S.Ansicht(); v.w, v.dialog, v.alle, v.el = {"app_name": "TextEdit"}, dialog, alle, {1: {"role": "AXTextArea"}}; assert len(S.dokumente(v)) == da, (dialog, alle)
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")
