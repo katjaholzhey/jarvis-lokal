@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import skydive as S
 
-t_start = time.time(); S.log = lambda *a: None; S.NACHLESEN = 0
+t_start = time.time(); S.log = lambda *a: None; S.NACHLESEN = 0; S.ZIEH_SPAET = 0
 
 
 def el(i, rolle, name, x, y, w=100, h=30, **k): return dict(element_index=i, element_token=f"s00000001:{i}", role=rolle, label=name, frame={"x": x, "y": y, "w": w, "h": h}, parent_index=0, actions=["AXPress"], **k)
@@ -2044,4 +2044,58 @@ for satz, geht in (("hol das Angebot zurück", False), ("hol die Notiz zurück",
 # im Dialog und im Klappfenster gibt es kein Dokument
 for dialog, alle, da in ((None, [], 1), (True, [], 0), (None, [{"role": "AXPopover"}], 0)):
     v = S.Ansicht(); v.w, v.dialog, v.alle, v.el = {"app_name": "TextEdit"}, dialog, alle, {1: {"role": "AXTextArea"}}; assert len(S.dokumente(v)) == da, (dialog, alle)
+# 50) Ziehen bleibt nie offen (31.12.2026): liegt nach einem Ziehen ohne sichtbare Wirkung noch ein Ziehbild der Quelle, wird es beendet - nach vorn, sonst Escape
+def zieh_fall(weg_durch, pid=7, bild=True, fehler=False, zeilen="zieh 2 8", stopp=False, selbst=False, wirkt=False, namen=NAMEN, kommt=0):
+    s, cua, m, aus, _ = baue(namen, f"{zeilen}\nfertig", "fertig", "fertig"); als_app(s, "Finder"); alt, offen = s.c, []
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "drag":
+            offen.extend([time.time() + kommt] if bild else [])
+            if wirkt: cua.elemente[2]["label"] = "weg"
+            if stopp: s.stopp()
+            if fehler: return {"isError": True, "structuredContent": {"code": "tool_invocation_failed"}}
+        if offen and (w == weg_durch and (w != "press_key" or not k.get("delivery_mode")) or weg_durch == "escape_vorn" and k.get("delivery_mode") == "foreground" and w == "press_key"): offen.clear()
+        return r
+    def bilder():
+        da = {pid} if offen and time.time() >= offen[0] else set()
+        if selbst: offen.clear()   # zurueckfliegendes Bild: beim zweiten Hinsehen weg
+        return da
+    echt, S.ziehbilder = S.ziehbilder, bilder
+    try: s.c = c; s.befehl("leg den Namen in den Kalender")
+    finally: S.ziehbilder = echt
+    griffe = [(w, k.get("key"), k.get("delivery_mode")) for w, k in cua.taten if w in ("bring_to_front", "press_key")]
+    return griffe, [k for w, k in cua.taten if w == "drag"], " ".join(txt(x[-1]) for x in m.anfragen[1:]), s.verlauf[-1][1], aus, [w for w, _ in cua.taten]
+g, d, t, v, _, _ = zieh_fall(None, bild=False); assert not g and d[0]["steps"] == 100 and "nicht an" not in t and "zieh „Feld Name“" in v, (g, t, v)
+assert not zieh_fall(None, pid=8)[0] and not zieh_fall(None, selbst=True)[0], "fremdes oder von selbst verschwindendes Ziehbild: keine Taste"
+g, _, t, v, _, _ = zieh_fall("bring_to_front"); assert [x[0] for x in g] == ["bring_to_front"] and "nichts wurde abgelegt" in t and "zieh „" not in v, (g, t, v)
+g, _, t, _, _, _ = zieh_fall("press_key"); assert g == [("bring_to_front", None, None), ("press_key", "escape", None)] and "nichts wurde abgelegt" in t, (g, t)
+g = zieh_fall("escape_vorn")[0]; assert g[-1] == ("press_key", "escape", "foreground") and len(g) == 3, g
+assert [x[0] for x in zieh_fall("bring_to_front", fehler=True)[0]] == ["bring_to_front"], "auch nach einem Fehler von drag"
+assert [x[0] for x in zieh_fall("bring_to_front", stopp=True)[0]] == ["bring_to_front"], "auch nach Stopp waehrend drag"
+# nie aus der Ansicht auf "angekommen" schliessen: Name ueber 40 Zeichen (im Verlauf gekuerzt) oder aus anderem Grund nicht mehr zu sehen
+lang = [NAMEN[0], "Feld Besprechungsnotizen Quartalsplanung 2026 Entwurf.txt", *NAMEN[2:]]
+for kw in (dict(namen=lang), dict(wirkt=True)):
+    assert [x[0] for x in zieh_fall("bring_to_front", **kw)[0]] == ["bring_to_front"], kw
+    assert not zieh_fall(None, bild=False, **kw)[0], kw
+# die naechste Zeile derselben Antwort laeuft erst nach der Pruefung, nach einem offenen Ziehen gar nicht
+w = zieh_fall("bring_to_front", zeilen="zieh 2 8\nklick 1")[5]; assert "bring_to_front" in w and "click" not in w, w
+w = zieh_fall(None, bild=False, zeilen="zieh 2 8\nklick 1")[5]; assert w.index("drag") < w.index("click"), w
+# zwei zieh-Zeilen: scheitert die erste, gilt die zweite nicht als versucht
+_, d, t, _, _, _ = zieh_fall("bring_to_front", zeilen="zieh 2 8\nzieh 3 8"); assert len(d) == 1 and "zieh 3 8" not in t, (d, t)
+assert len(zieh_fall(None, bild=False, zeilen="zieh 2 8\nzieh 3 8")[1]) == 2
+# nicht zu beenden: Auftrag sofort zu Ende, keine weitere Zeile und keine Modellrunde, die das Gezogene ablegen koennte
+g, _, t, _, aus, w = zieh_fall("nichts", zeilen="zieh 2 8\nklick 1"); assert len(g) == 3 and not t and "click" not in w and any("Escape" in x.get("sag", "") for x in aus), (g, t, w, aus)
+# das Ziehbild kommt spaet: gefunden nur, weil vorher ZIEH_SPAET gewartet wird
+try:
+    for S.ZIEH_SPAET, da in ((0.3, True), (0, False)): assert bool(zieh_fall("bring_to_front", kommt=.2)[0]) is da, (S.ZIEH_SPAET, da)
+finally: S.ZIEH_SPAET = 0
+# auf den sichtbaren Papierkorb der Seitenleiste: cmd+delete statt Ziehen
+s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "Papierkorb"], "zieh 2 3\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[3]["parent_index"] = 90; alt = s.c
+s.c = lambda w, **k: (w == "click" and cua.elemente[2].update(selected=True), alt(w, **k))[1]; s.befehl("leg Alpha in den Papierkorb")
+assert ["cmd", "delete"] in tasten(cua) and not [w for w, _ in cua.taten if w == "drag"], cua.taten
+# Gegenbeispiel: was selbst in der Seitenleiste steht, geht nie ueber cmd+delete
+s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "Papierkorb"], "zieh 2 3\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[2]["parent_index"] = cua.elemente[3]["parent_index"] = 90; s.befehl("leg Alpha in den Papierkorb")
+assert ["cmd", "delete"] not in tasten(cua), cua.taten
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")

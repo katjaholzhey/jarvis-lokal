@@ -2,6 +2,21 @@
 import ctypes, json, os, queue, subprocess, threading, time
 
 
+def ziehbilder():
+    """Programme, deren Zieh-Vorgang laeuft: ihr Ziehbild ist ein Fenster auf Ebene 500. Selbst gefragt, weil cua list_windows nur Ebene 0 zeigt. Rund 20 ms."""
+    cg, cf = (ctypes.CDLL(f"/System/Library/Frameworks/{n}.framework/{n}") for n in ("CoreGraphics", "CoreFoundation"))
+    z = ctypes.c_void_p
+    cg.CGWindowListCopyWindowInfo.restype = cf.CFArrayGetValueAtIndex.restype = cf.CFDictionaryGetValue.restype = z
+    cf.CFArrayGetCount.argtypes = cf.CFRelease.argtypes = [z]; cf.CFArrayGetValueAtIndex.argtypes = [z, ctypes.c_long]
+    cf.CFDictionaryGetValue.argtypes = [z, z]; cf.CFNumberGetValue.argtypes = [z, ctypes.c_int, z]
+    def zahl(d, name):
+        x = ctypes.c_int(); cf.CFNumberGetValue(cf.CFDictionaryGetValue(d, z.in_dll(cg, name)), 3, ctypes.byref(x)); return x.value   # 3 = SInt32
+    alle = cg.CGWindowListCopyWindowInfo(1, 0)   # nur was auf dem Bildschirm ist
+    if not alle: return set()
+    try: return {zahl(d, "kCGWindowOwnerPID") for i in range(cf.CFArrayGetCount(alle)) if zahl(d := cf.CFArrayGetValueAtIndex(alle, i), "kCGWindowLayer") == 500}
+    finally: cf.CFRelease(alle)
+
+
 class Cua:
     def __init__(s):
         s.sperre = threading.Lock(); s.p = None; s.n = 0; s.neustarts = 0

@@ -6,7 +6,7 @@ das oberste Fenster nachweislich eines davon ist; fremde Eingabe (Maus, Tasten) 
 Umgebung: gesund() vor jedem Block und nach jeder Aufgabe (Finder oeffnet ein Fenster, keine Rueckfrage, kein Blatt), aufraeumen() danach;
 ein Lauf, nach dem sie nicht gesund ist, zaehlt als gescheitert mit dem Grund "Umgebung".
 Jede Pruefung wird vor der Aufgabe einmal ausgefuehrt und muss dann falsch sein (Nichtstun besteht nicht)."""
-import ctypes, json, os, re, shutil, signal, statistics, struct, subprocess, sys, threading, time, zlib
+import ctypes, importlib.util, json, os, re, shutil, signal, statistics, struct, subprocess, sys, threading, time, zlib
 from urllib.parse import unquote, urlparse
 from pathlib import Path
 
@@ -31,6 +31,8 @@ assert Path(S.__file__).resolve().parent == Path(KERN).resolve(), f"falscher Ker
 SCRATCH = Path(os.environ.get("SCRATCH") or "/tmp").resolve() / "alltag"
 MAT = SCRATCH / "mat"; FLUG = SCRATCH / "flug"
 roh = Cua()
+_hier = importlib.util.spec_from_file_location("cua_hier", T.parent / "cua.py"); _cua_hier = importlib.util.module_from_spec(_hier); _hier.loader.exec_module(_cua_hier)
+ziehbilder = _cua_hier.ziehbilder   # auch beim Messen eines aelteren Kerns (--kern), der sie nicht hat
 
 # ---------- Zustand des Macs (nur lesend) ----------
 cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"); cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -346,7 +348,7 @@ def knopf_fuer(knoepfe):
 
 
 def finder_js(skript):
-    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", 'var f=Application("Finder");' + skript], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", 'var f=Application("Finder");' + skript], capture_output=True, text=True, timeout=8)   # laeuft es laenger, haengt der Finder; subprocess beendet den Prozess
     if r.returncode: raise OSError(f"Finder antwortet nicht ({r.returncode})")
     return r.stdout.strip()
 
@@ -386,6 +388,23 @@ def meldungen_zu(seit=None):
             if (k := knopf_fuer(list(da))) and (k == "OK" or any(n in t for n in TESTNAMEN)): roh("click", pid=w["pid"], window_id=w["window_id"], element_token=da[k]["element_token"]); time.sleep(.5)
 
 
+def zieht_noch(warte_=1.5):
+    """Ein Ziehbild (Fensterebene 500) liegt nach `warte_` Sekunden noch da: dann antwortet die Quelle (meist der Finder) nicht mehr."""
+    return not warte(lambda: not ziehbilder(), warte_)
+
+
+def zieh_abbrechen():
+    """Beendet den offenen Vorgang ohne Ablegen: Fenster nach vorn (keine Taste), sonst Escape - nur solange er nachweislich offen ist. True = weg."""
+    alle = FENSTER(on_screen_only=True)
+    pid = next(iter(ziehbilder()), None)
+    da = sorted((w for w in alle if w["pid"] == pid and w["layer"] == 0 and w["title"]), key=lambda w: w["window_id"] not in c.finder_fenster)   # eigene zuerst
+    if not da: return pid is None
+    for werkzeug, mehr in (("bring_to_front", {}), ("press_key", {"key": "escape"}), ("press_key", {"key": "escape", "delivery_mode": "foreground"})):
+        c.ruf(werkzeug, pid=pid, window_id=da[0]["window_id"], **mehr)   # ruf: sonst hielte die Wache es fuer fremde Eingabe
+        if not zieht_noch(.5): return True
+    return False
+
+
 def blaetter():
     """[(Fenster, Elemente)] der eigenen Fenster mit einem Blatt."""
     aus = []
@@ -418,7 +437,8 @@ def fenster_auf_probe():
     return bool(ok)
 
 
-def befund_umgebung(meldung, blatt, fenster):
+def befund_umgebung(meldung, blatt, fenster, zieh=""):
+    if zieh: return zieh
     if meldung: return "Meldungsfenster des Finders"
     if blatt: return "Blatt an einem eigenen Fenster"
     return "" if fenster else "Finder öffnet kein Fenster"
@@ -427,6 +447,7 @@ def befund_umgebung(meldung, blatt, fenster):
 def gesund():
     """"" = gesund, sonst der Grund. Schliesst nichts, was nicht die Probe selbst geoeffnet hat."""
     try:
+        if zieht_noch(): return befund_umgebung(0, 0, 0, "offener Zieh-Vorgang" + (" (beendet)" if zieh_abbrechen() else ", nicht zu beenden"))
         m = meldungen(); b = not m and blaetter()
         return befund_umgebung(m, b, not m and not b and fenster_auf_probe())
     except (OSError, subprocess.TimeoutExpired) as x:
@@ -1138,8 +1159,12 @@ def fahre(wahl, sperre):
                 except Stoerung: raise
                 except Exception as x: r = dict(ok=False, fehler=f"{type(x).__name__}: {str(x)[:150]}", gesamt=None)
                 if not c.stoerung:
+                    if not TROCKEN and zieht_noch():   # vor dem Aufraeumen: ein haengender Finder schliesst keine Fenster
+                        kaputt = "offener Zieh-Vorgang" + (" (beendet)" if zieh_abbrechen() else ", nicht zu beenden")
+                        time.sleep(2)   # jetzt erst oeffnet er die aufgestauten Fenster
                     aufraeumen(wvorher, fvorher)
-                    if not TROCKEN and (kaputt := gesund()): r = dict(r, ok=False, fehler=f"{UMGEBUNG}: {kaputt}")
+                    kaputt = kaputt or ("" if TROCKEN else gesund())
+                    if kaputt: r = dict(r, ok=False, fehler=f"{UMGEBUNG}: {kaputt}")
                 if TROCKEN and not r.get("fehler"): print(f"  bereit {name} ({time.time() - t:.1f} s Aufbau)", flush=True); continue
                 e["laeufe"].append(r)
                 print(f"{'RICHTIG' if r['ok'] else 'FALSCH '} {name:26} {r.get('gesamt') or 0:5.1f}s (Mensch {richt:4}) runden={r.get('runden', '-')} {r.get('fehler', '')} {' '.join((r.get('aktionen') or [])[:6])[:110]} {r.get('sag', '')[:80]} {r.get('block') or ''}", flush=True)
@@ -1178,6 +1203,19 @@ def selbsttest():
     assert zu_schliessen(fenster, {1, 2, 3, 4, 5, 6}, w) == [1, 2]    # alte Standardfenster bleiben
     assert zu_schliessen(fenster, None, w) == [1, 2]                  # ohne Vergleich (Nutzer da): nur nach Pfad
     assert befund_umgebung([], [], True) == "" and befund_umgebung([1], [], True) and befund_umgebung([], [1], True) and befund_umgebung([], [], False)
+    # offener Zieh-Vorgang: nach vorn, sonst Escape, ohne Vorgang keine Taste
+    global roh, ziehbilder
+    echt = roh, ziehbilder
+    for hilft, erwartet in (("bring_to_front", ["bring_to_front"]), ("press_key", ["bring_to_front", "press_key"]), ("nichts", ["bring_to_front", "press_key", "press_key"])):
+        offen, taten = [1], []
+        def roh(w, *a, **k):
+            if w != "list_windows": taten.append(w); (w == hilft) and offen.clear(); return {}
+            return {"structuredContent": {"windows": [dict(pid=5, window_id=1, layer=0, title="a")]}}
+        ziehbilder = lambda: {5} if offen else set()
+        assert zieht_noch(.1) and zieh_abbrechen() is (hilft != "nichts") and taten == erwartet, (hilft, taten)
+    taten.clear(); offen.clear(); assert not zieht_noch(.1) and zieh_abbrechen() and not taten
+    roh, ziehbilder = echt
+    assert befund_umgebung([], [], True, "offener Zieh-Vorgang (beendet)")
     c.pids[1] = "textedit"
     for i, (name, seite) in enumerate((("Alle ändern …", False), ("Als Standard festlegen", False), ("Systemeinstellungen öffnen …", False))):
         c.token[f"s{i}"] = (1, 2, seite, name); c.block.clear()

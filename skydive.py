@@ -8,7 +8,7 @@ Nach stderr gehen nur Zeiten, Aktionsarten und Zaehler, nie Gesprochenes oder Bi
 import base64, concurrent.futures, copy, ctypes, functools, http.client, json, os, queue, re, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from collections import Counter
 from pathlib import Path
-from cua import Cua
+from cua import Cua, ziehbilder
 
 HOST, PORT = "127.0.0.1", 18081
 MAX_RUNDEN, MAX_ZEILEN, BILD_MAX, KONTEXT_MAX = 40, 300, 1024, 60000
@@ -19,6 +19,7 @@ PROGRAMME_MAX = 30   # andere offene Programme in der Liste: bei 8, alphabetisch
 LESETEXT = 600       # Zeichen eines Fliesstexts in der Liste (Mailtext, Nachricht, Absatz)
 AUSWAHL_GILT = .6    # Sekunden nach der Wahl im Auswahlmenue: ein sofortiges "Sichern" nahm noch das alte Dateiformat (.rtf statt .docx)
 NACHLESEN = .4       # Sekunden bis zum zweiten Lesen, bevor "nichts geaendert" gilt
+ZIEH_SPAET = 1.6     # Sekunden nach einem Ziehen ohne sichtbare Wirkung, bevor nach einem offenen Zieh-Vorgang gesehen wird
 AUFGEBEN = 5         # so viele erfolglose Runden, dann sagen, woran es haengt
 JE_ANTWORT = 100     # Aktionen je Antwort, dann neu hinsehen (20 Dateien umbenennen sind 100)
 MEHRFACH = re.compile(r"\b(zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|mehr|viel|x-)mals?\b|\bpaar mal\b|\b(doppelt|wiederhol\w*)\b|\d+ ?(mal|x)\b", re.I)   # Wiederholen ist verlangt ("einmal"/"nochmal" zaehlt nicht)
@@ -1553,6 +1554,26 @@ class Skydive:
             # gesprochen wird nur der Teil vor " (", das Modell bekommt auch Code und Meldung (z. B. welche Menuepunkte es gibt)
             raise Gescheitert(FEHLER.get(code) or f"die Steuerung hat die Aktion abgelehnt ({code}: {mehr})", code)
 
+    def zieh_offen(s, pid, warte):
+        """True = das Ziehbild dieses Programms liegt nach `warte` Sekunden noch da (sein Zieh-Vorgang ist offen)."""
+        ende = time.time() + warte
+        while (da := pid in ziehbilder()) and time.time() < ende: time.sleep(.05)
+        return da
+
+    def zieh_ende(s, a, pid, wid):
+        """Nach JEDEM Ziehen, vor allem Weiteren: bleibt es offen, antwortet der Finder nicht mehr, und der naechste Klick (auch unserer aus der naechsten
+        Zeile) legt die Datei ab. Nie aus der Ansicht auf "angekommen" schliessen (gekuerzte Namen, anderes Fenster vorn). Das Ziehbild kommt bis 1,2 s
+        nach dem Aufruf (31.12.2026). Offen: ohne Ablegen beenden und die Meldung zurueckgeben; nicht zu beenden: Auftrag abbrechen."""
+        time.sleep(ZIEH_SPAET)
+        if not s.zieh_offen(pid, 0) or not s.zieh_offen(pid, .8): return   # .8: manches beendet sich selbst, das Bild fliegt zurueck
+        log("zieh blieb offen")
+        # erst nach vorn (keine Taste), dann Escape, nur solange er nachweislich offen ist (sonst schloesse es ein Blatt des Nutzers). Je nach Lage
+        # reichte das eine, das andere oder erst beides nacheinander (31.12.2026, 9 von 9 beendet, nichts abgelegt)
+        for werkzeug, mehr in (("bring_to_front", {}), ("press_key", {"key": "escape"}), ("press_key", {"key": "escape", "delivery_mode": "foreground"})):
+            s.c(werkzeug, pid=pid, window_id=wid, **mehr)
+            if not s.zieh_offen(pid, .5): return "das Ziehen kam nicht an, nichts wurde abgelegt (nimm einen anderen Weg: Datei anklicken, cmd+c, Zielordner öffnen, cmd+option+v, oder einen Menüpunkt)"
+        s.sag("Das Ziehen hängt noch, drück bitte Escape.", a); raise Abbruch("zieh_offen")   # kein eigener Klick darf es ablegen
+
     def ist_vorn(s, wid):
         """Liegt genau dieses Fenster zuoberst (Ebene 0)? Rund 15 ms."""
         da = [w for w in s.fensterliste(on_screen_only=True) if w["layer"] == 0 and w["bounds"]["height"] > 40 and w["bounds"]["width"] > 40 and (w.get("title") or w.get("app_name") != "Finder")]   # der Finder fuehrt den Schreibtisch als Fenster ohne Titel
@@ -1810,7 +1831,7 @@ class Skydive:
         s.zuletzt = (time.time(), "getan: " + zeig[:80]); s.aus({"aktion": zeig if s.echt else "würde " + zeig}); log("aktion", zeig.split()[0])
 
     def in_den_papierkorb(s, v, a, nr, quelle, mit):
-        """"zieh X auf den Papierkorb", der unten ausser Sicht liegt: dasselbe mit cmd+delete, erst wenn genau das Gezogene markiert ist."""
+        """"zieh X auf den Papierkorb" (Seitenleiste): dasselbe mit cmd+delete, erst wenn genau das Gezogene markiert ist."""
         namen = {e["name"] for e in mit if e.get("name")} or {quelle["name"]}
         if not mit: s.klick(v, a, "klick", nr); a.veraltet = True
         ende = time.time() + 1
@@ -2319,9 +2340,10 @@ class Skydive:
             # "leg einen neuen Ordner X an und verschieb ...": gezogen wurde auf einen vorhandenen Ordner, bevor X da war (27.12.2026, 0 von 3)
             if "Finder" in w.get("app_name", "") and NEUWUNSCH.search(a.text) and not a.angelegt and t and not genannt(t.get("name") or "", a.text) and "neu" not in a.angehalten:
                 return s.anhalten(a, "neu", "Noch nicht gezogen: Der verlangte neue Ordner fehlt noch. Erst taste cmd+shift+n, schreib NAME, taste return, dann dorthin ziehen.")
-            if t and len(z) == 2 and v.zeilen.get(int(z[1]), "").endswith("[nicht im Bild]"):   # dorthin kommt kein Ziehen an (Papierkorb unten in der Seitenleiste)
-                if "Finder" in w.get("app_name", "") and t.get("seite") and t.get("name") == "Papierkorb" and quelle and quelle.get("name") and not quelle.get("seite"):
-                    return s.in_den_papierkorb(v, a, z[0], quelle, mit)
+            # auf den Papierkorb der Seitenleiste kam kein Ziehen an, auch sichtbar nicht (31.12.2026: 0 von 10): cmd+delete
+            if t and len(z) == 2 and "Finder" in w.get("app_name", "") and t.get("seite") and t.get("name") == "Papierkorb" and quelle and quelle.get("name") and not quelle.get("seite"):
+                return s.in_den_papierkorb(v, a, z[0], quelle, mit)
+            if t and len(z) == 2 and v.zeilen.get(int(z[1]), "").endswith("[nicht im Bild]"):   # dorthin kommt kein Ziehen an
                 raise Abgewiesen("das Ziel ist nicht im Bild, dorthin lässt sich nicht ziehen; erst rollen, für den Papierkorb taste cmd+delete")
             if not s.darf("klick", namen_von(t) if t else [], v, a, "zieh"): return False   # z. B. auf "Sofort loeschen" ziehen
             if t and any(WEGLEGEN.search(n or "") for n in namen_von(t) + [t.get("name")]): s.nur_genanntes(a, v, mit or [quelle or {}])
@@ -2329,7 +2351,10 @@ class Skydive:
             if s.echt:
                 q = s.stelle(v, von)[0] or w
                 (x1, y1), (x2, y2) = s.lokal(v, *von, w=q), s.lokal(v, *nach, w=q)
-                s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=150, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
+                try:   # 100 Schritte: mit 20 kam im anderen Fenster 0 von 3 an, mit 100 3 von 3 (31.12.2026)
+                    s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=150, steps=100, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
+                finally: f = s.zieh_ende(a, q["pid"], q["window_id"])   # auch nach einem Fehler oder Stopp von drag
+                if f: raise Gescheitert(f, "zieh_offen")
             s.gemacht(a, tat)
         a.pause = verb in ("taste", "menue")
         if verb in ("taste", "menue", "tippe", "ersetze", "rahmen", "zieh"): a.veraltet = True
