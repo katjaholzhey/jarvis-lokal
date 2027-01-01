@@ -2065,7 +2065,7 @@ def zieh_fall(weg_durch, pid=7, bild=True, fehler=False, zeilen="zieh 2 8", stop
     finally: S.ziehbilder = echt
     griffe = [(w, k.get("key"), k.get("delivery_mode")) for w, k in cua.taten if w in ("bring_to_front", "press_key")]
     return griffe, [k for w, k in cua.taten if w == "drag"], " ".join(txt(x[-1]) for x in m.anfragen[1:]), s.verlauf[-1][1], aus, [w for w, _ in cua.taten]
-g, d, t, v, _, _ = zieh_fall(None, bild=False); assert not g and d[0]["steps"] == 100 and "nicht an" not in t and "zieh „Feld Name“" in v, (g, t, v)
+g, d, t, v, _, _ = zieh_fall(None, bild=False); assert not g and d[0]["steps"] == 100 and d[0]["duration_ms"] == 600 and "nicht an" not in t and "zieh „Feld Name“" in v, (g, t, v)
 assert not zieh_fall(None, pid=8)[0] and not zieh_fall(None, selbst=True)[0], "fremdes oder von selbst verschwindendes Ziehbild: keine Taste"
 g, _, t, v, _, _ = zieh_fall("bring_to_front"); assert [x[0] for x in g] == ["bring_to_front"] and "nichts wurde abgelegt" in t and "zieh „" not in v, (g, t, v)
 g, _, t, _, _, _ = zieh_fall("press_key"); assert g == [("bring_to_front", None, None), ("press_key", "escape", None)] and "nichts wurde abgelegt" in t, (g, t)
@@ -2089,6 +2089,79 @@ g, _, t, _, aus, w = zieh_fall("nichts", zeilen="zieh 2 8\nklick 1"); assert len
 try:
     for S.ZIEH_SPAET, da in ((0.3, True), (0, False)): assert bool(zieh_fall("bring_to_front", kommt=.2)[0]) is da, (S.ZIEH_SPAET, da)
 finally: S.ZIEH_SPAET = 0
+# Ziehbild waehrend des drag erschienen und schon wieder weg: sofort beendet, ohne ZIEH_SPAET abzuwarten; bleibt es, wird wie sonst beendet
+def zug_mit_bild(bleibt, werkzeug_wirft=False, zeilen="zieh 2 8"):
+    s, cua, m, aus, _ = baue(NAMEN, f"{zeilen}\nfertig", "fertig", "fertig"); als_app(s, "Finder"); alt, offen = s.c, []
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "drag":
+            offen.append(1); time.sleep(.1)
+            if not bleibt: offen.clear()
+        if w == "bring_to_front":
+            if werkzeug_wirft: raise RuntimeError("cua weg")
+            offen.clear()
+        return r
+    echt, S.ziehbilder = S.ziehbilder, lambda: {7} if offen else set()
+    try:
+        t = time.time(); s.c = c; s.befehl("leg den Namen in den Kalender"); dauer = time.time() - t
+    finally: S.ziehbilder = echt
+    return [w for w, _ in cua.taten], dauer, aus, s, offen
+try:
+    S.ZIEH_SPAET = 4
+    w, dauer, *_ = zug_mit_bild(False); assert "bring_to_front" not in w and dauer < 3.5, (w, dauer)
+    S.ZIEH_SPAET = 0
+    assert "bring_to_front" in zug_mit_bild(True)[0]
+    # ein Werkzeug wirft mitten im Beenden: die uebrigen laufen, der Nutzer hoert die Bitte um Escape
+    w, _, aus, *_ = zug_mit_bild(True, werkzeug_wirft=True); assert w.count("press_key") == 2 and any("Escape" in x.get("sag", "") for x in aus), (w, aus)
+    w, *_ = zug_mit_bild(False, zeilen="zieh 2 8\nklick 1"); assert "click" in w and "bring_to_front" not in w, "ohne spaetes Bild: Klick laeuft"
+finally: S.ZIEH_SPAET = 0
+# ... zu Beginn des naechsten Befehls, und vor der naechsten Zeile; ein anderes Programm oder ein altes Ziehen bleibt unberuehrt
+def spaetes_bild(pid, alter, weg):
+    s, cua, m, aus, _ = baue(NAMEN); als_app(s, "Finder"); a, v, offen, alt = s.befehl("warte mal"), s.blick(), [1], s.c
+    def c(w, **k):
+        if w == "bring_to_front": offen.clear()
+        return alt(w, **k)
+    s.c = c; s.gezogen = (time.time() - alter, pid, 9); cua.taten.clear(); echt, S.ziehbilder = S.ziehbilder, lambda: {pid} if offen else set()
+    try:
+        if weg == "befehl": s.befehl("warte mal")
+        else: s.tu("klick 1", v, a)
+        code = ""
+    except S.Gescheitert as f: code = f.code
+    finally: S.ziehbilder = echt
+    return [w for w, _ in cua.taten], code
+for pid, alter, weg, soll in ((7, 1, "zeile", True), (8, 1, "zeile", False), (7, 20, "zeile", False), (7, 300, "befehl", True)):
+    w, code = spaetes_bild(pid, alter, weg)
+    assert ("bring_to_front" in w) is soll and (code == "zieh_offen") is (soll and weg == "zeile") and ("click" in w) is (not soll and weg == "zeile"), (pid, alter, weg, w, code)
+# das Nachsehen haengt am echten Weg (drag setzt s.gezogen), geschieht zu Befehlsbeginn einmal, ohne ZIEH_SPAET abzuwarten;
+# ein nicht zu beendender Vorgang bleibt vorgemerkt; "sag" fasst nichts an; nach der Meldung zur Zeile ist er abgehakt
+def nachsehen(s, cua, bild, tun):
+    echt, S.ziehbilder = S.ziehbilder, bild; cua.taten.clear()
+    try: return tun()
+    finally: S.ziehbilder = echt
+s, cua, m, aus, _ = baue(NAMEN, "zieh 2 8\nfertig", "fertig", "fertig", "fertig"); als_app(s, "Finder"); nachsehen(s, cua, set, lambda: s.befehl("leg den Namen in den Kalender"))
+assert s.gezogen and s.gezogen[1] == 7, s.gezogen
+try:
+    S.ZIEH_SPAET = 4; t = time.time(); nachsehen(s, cua, set, lambda: s.befehl("warte mal")); assert time.time() - t < 3 and s.gezogen is None, s.gezogen
+finally: S.ZIEH_SPAET = 0
+s, cua, m, aus, _ = baue(NAMEN); als_app(s, "Finder"); a, v = s.befehl("warte mal"), s.blick(); s.gezogen = (time.time(), 7, 9)
+nachsehen(s, cua, lambda: {7}, lambda: s.tu("sag gut", v, a)); assert not cua.taten and s.gezogen, cua.taten
+nachsehen(s, cua, lambda: {7}, lambda: s.befehl("warte mal")); assert s.gezogen and any("Escape" in x.get("sag", "") for x in aus), "haengt weiter: der naechste Befehl sieht wieder nach"
+da, alt = [1], s.c
+def c(w, **k):
+    if w == "bring_to_front": da.clear()
+    return alt(w, **k)
+s.c = c
+try: nachsehen(s, cua, lambda: {7} if da else set(), lambda: s.tu("klick 1", v, a))
+except S.Gescheitert: pass
+assert not da and s.gezogen is None
+# ein Ziehbild, das sich kurz nach dem drag selbst beendet, ist keiner, der haengt
+ab = time.time() + .3; s.c = alt; assert nachsehen(s, cua, lambda: {7} if time.time() < ab else set(), lambda: s.zieh_ende(a, 7, 9)) is None and not cua.taten
+# waehrend des drag neu erschienen zaehlt, ein schon vorher liegendes nicht
+for vorher, soll in ((False, True), (True, False)):
+    bild = {7} if vorher else set()
+    def lauf():
+        fertig = s.zieh_sehen(7); bild.add(7); time.sleep(.1); return fertig()
+    assert nachsehen(s, cua, lambda: set(bild), lauf) is soll, vorher
 # auf den sichtbaren Papierkorb der Seitenleiste: cmd+delete statt Ziehen
 s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "Papierkorb"], "zieh 2 3\nfertig", "fertig"); als_app(s, "Finder")
 cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[3]["parent_index"] = 90; alt = s.c
@@ -2098,4 +2171,23 @@ assert ["cmd", "delete"] in tasten(cua) and not [w for w, _ in cua.taten if w ==
 s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "Papierkorb"], "zieh 2 3\nfertig", "fertig"); als_app(s, "Finder")
 cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[2]["parent_index"] = cua.elemente[3]["parent_index"] = 90; s.befehl("leg Alpha in den Papierkorb")
 assert ["cmd", "delete"] not in tasten(cua), cua.taten
+s, cua, m, aus, _ = baue(["Programme", "Alpha.txt", "Papierkorb", "Beta.txt"], "zieh 2 3\nfertig", "fertig"); als_app(s, "Finder")
+cua.elemente.append(el(90, "AXOutline", "Seitenleiste", 100, 90, 300, 40)); cua.elemente[3]["parent_index"] = 90
+cua.elemente[4]["selected"] = True; s.befehl("leg Alpha in den Papierkorb")
+assert ["cmd", "delete"] not in tasten(cua), cua.taten
+# 14b zurueckgenommen: der ausdrueckliche Befehl gibt das ganze Dokument weiter frei, "an den Anfang" bleibt Anfang
+for satz, frei in (("Mach das Dokument bitte leer", True), ("Mach den Text mal leer", True), ("Mach das Feld jetzt leer", True), ("Lösch den Text im Dokument", True),
+                   ("Lösch bitte den Inhalt vom Dokument", True), ("Lösch den Text nicht", False), ("Lösch nichts im Text", False)):
+    assert bool(S.GANZTEXT.search(S.befehlsteil(satz))) is frei, satz
+for satz, wo in (("Schreib eine Antwort an den Anfang", "anfang"), ("Schreib die Antwort oben rein", "anfang"), ("Schreib die Antwort kam gestern", None),
+                 # "sag ... darunter ab" ist ein Schreibauftrag an eine Stelle (1.1.2027: 2 von 3 Laeufen Original zerstueckelt)
+                 ("Sag ihr darunter ab, am Donnerstag klappt es nicht", "ende"), ("Sag ihm unten zu", "ende"),
+                 ("Sag mir, was darunter steht", None), ("Sag ihr, dass er unten wohnt", None), ("Ersetz Montag durch Dienstag und sag unten Bescheid", None)):
+    assert S.stelle_im_dokument(satz) == wo, (satz, S.stelle_im_dokument(satz))
+assert not S.nur_genannte("Donnerstag", "Sag ihr darunter ab, am Donnerstag klappt es nicht") and S.nur_genannte("Donnerstag", "nimm Donnerstag raus")
+t, *_ = doc("Sag ihr darunter ab, am Donnerstag klappt es nicht", "markiere Donnerstag\nschreib Donnerstag geht nicht.\nfertig", wert="Treffen am Donnerstag\nGruß A")
+assert t == [("press_key", "right"), ("hotkey", ["cmd", "down"]), ("type_text", "\nDonnerstag geht nicht.")], t
+t, *_ = doc("ersetz Donnerstag durch Freitag", "markiere Donnerstag\nschreib Freitag\nfertig", wert="Treffen am Donnerstag"); assert t == [("type_text", "Freitag")], t
+# Gegenbeispiel: ausserhalb der Dateiprogramme bleibt das Ziehen kurz
+s, cua, m, aus, _ = baue(NAMEN, "zieh 2 8\nfertig", "fertig"); s.befehl("leg den Namen in den Kalender"); assert [k["duration_ms"] for w, k in cua.taten if w == "drag"] == [150], cua.taten
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")

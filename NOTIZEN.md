@@ -163,3 +163,21 @@ Mac per Sprache steuern, alles auf eigenen Geräten: macOS schreibt lokal mit (W
   - *Dazu:* `steps=100` (mit 20 Zwischenschritten kam Ziehen in ein anderes Fenster 0 von 3 an, mit 100 3 von 3). Der Papierkorb der Seitenleiste geht immer über `cmd+delete` (Ziehen dorthin 0 von 10).
   - *Verworfen:* aus der Ansicht auf „angekommen“ schließen (gekürzte Namen über 40 Zeichen, anderes Fenster vorn); längere Zieh-Dauer allein.
   - *Offen:* Jedes Ziehen kostet 1,6 s Wartezeit. Ein Ziehbild, das später kommt, wird nicht erkannt. Der Detektor kennt nur das Programm, nicht den Urheber (ein eigenes Ziehen des Nutzers 1,6 bis 2,4 s danach würde abgebrochen, ohne abzulegen). Am Standardplatz des Testfensters (x=60) kam Ziehen meist nicht an, Ursache ungeklärt.
+
+## Runde 14b (1.1.2027), Ziehen zweiter Teil und Schreibweg-Versuch
+
+**Ziehen**
+- Falsche Datei in der Symbolansicht: mit 150 ms Ziehdauer griff der Finder teils eine Datei, die auf dem Weg zum Ziel liegt, und legte die ab (alle Staende, 4 bis 5 von 6). Mit 600 ms in Finder, Mail und Outlook 21 von 21 richtig. Andere Programme bleiben bei 150 ms.
+- Ziehbild gemessen (ab Aufruf): gelungen erscheint es nach 0,2 bis 0,4 s und ist vor der Rueckkehr von drag wieder weg; haengt der Vorgang, erscheint es erst 1,4 bis 1,5 s NACH der Rueckkehr. Darum: waehrend drag mitsehen (gesehen und wieder weg = fertig, keine Wartezeit), sonst bis 2,0 s warten.
+- Spaetes Ziehbild: vor der naechsten Zeile ins selbe Programm (15 s) und zu Beginn des naechsten Befehls noch einmal nachsehen. Ein nicht beendbarer Vorgang bleibt vorgemerkt, bis er weg ist.
+- Schwebende Fenster (Ebene 3, z. B. Kopierfortschritt) schlucken eine Ablage; der Kern sieht nur Ebene 0. Offen.
+
+**Texte**
+- "sag" zaehlt als Befehlsverb fuer die Stelle ("Sag ihr darunter ab" haengt unten an statt zu ueberschreiben).
+- Verworfen nach Pruefung: engeres GANZTEXT (wies "Mach das Dokument bitte leer" ab) und breiteres ANSENDE (gewann vor "oben"). Nur offline belegte Regex-Aenderungen an Schutzregeln immer mit Gegenbeispielen beider Richtungen pruefen.
+- Schreibweg (Code erkennt den Schreibauftrag, ein eigener Modellaufruf liefert nur den Text, Code setzt ein): an der Uebungsmenge 58 statt 40 von 63 und ein Drittel der Zeit, an der ungesehenen Messlatte 71 statt 62 von 90. Ausgebaut, weil die Zeitsumme dort um 8 s stieg; das liegt in der Streuung. Denken im Schreibaufruf brachte nichts (59 statt 58, doppelte Zeit). Naechster Schritt: wieder einbauen und mit mehr Laeufen entscheiden.
+
+**Offen**
+- Haengender Zieh-Vorgang bei 600 ms und Ziehen in Mail/Outlook nicht gemessen.
+- "Mach das Feld Ort leer" gibt weiter das ganze Dokument frei.
+- Messlatte Texte streut um rund 5 von 90 je Dreierlauf: Entscheidungen brauchen mehr Laeufe.

@@ -19,7 +19,7 @@ PROGRAMME_MAX = 30   # andere offene Programme in der Liste: bei 8, alphabetisch
 LESETEXT = 600       # Zeichen eines Fliesstexts in der Liste (Mailtext, Nachricht, Absatz)
 AUSWAHL_GILT = .6    # Sekunden nach der Wahl im Auswahlmenue: ein sofortiges "Sichern" nahm noch das alte Dateiformat (.rtf statt .docx)
 NACHLESEN = .4       # Sekunden bis zum zweiten Lesen, bevor "nichts geaendert" gilt
-ZIEH_SPAET = 1.6     # Sekunden nach einem Ziehen ohne sichtbare Wirkung, bevor nach einem offenen Zieh-Vorgang gesehen wird
+ZIEH_SPAET = 2.0     # Sekunden nach einem Ziehen, so lange wird auf ein noch nicht gesehenes Ziehbild gewartet (spaetestes gemessenes: 1,52 s, 31.12.2026)
 AUFGEBEN = 5         # so viele erfolglose Runden, dann sagen, woran es haengt
 JE_ANTWORT = 100     # Aktionen je Antwort, dann neu hinsehen (20 Dateien umbenennen sind 100)
 MEHRFACH = re.compile(r"\b(zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|mehr|viel|x-)mals?\b|\bpaar mal\b|\b(doppelt|wiederhol\w*)\b|\d+ ?(mal|x)\b", re.I)   # Wiederholen ist verlangt ("einmal"/"nochmal" zaehlt nicht)
@@ -325,7 +325,7 @@ GANZDOK = re.compile(r"\bganzen? (text|dokument|inhalt|brief|mail|nachricht)\w*|
 NICHTAENDERN = re.compile(r"\b(nicht|nichts|ohne|kein\w*)\b(?:(?!\bsondern\b)[^,.;]){0,30}?\b(lösch|ersetz|änder|überschreib|entfern)\w*|\b(lösch|ersetz|änder|überschreib|entfern)\w*(?: \w+){0,3} (nicht|nichts)\b", re.I)
 # Stellenwoerter zaehlen nur beim Befehlsverb: "schreib am Anfang war es schwer", "schreib siehe unten" sind Diktat
 _SATZANFANG = r"(?:^|[.!?,]\s*|\b(?:und|dann)\s+)(?:(?:bitte|jetzt|mal|jarvis)[, ]+)*"
-_BEIM_VERB = _SATZANFANG + r"(?:(?:schreib|tipp|füg|setz|trag|pack|häng|antwort)\w*(?: (?:das|es|mir|bitte|mal|noch|dazu|ihm|ihr|ganz|(?:ein|eine|einen|die|den|das) \w+)\b)*? )?(?:ganz )?"
+_BEIM_VERB = _SATZANFANG + r"(?:(?:schreib|tipp|füg|setz|trag|pack|häng|antwort|sag)\w*(?: (?:das|es|mir|bitte|mal|noch|dazu|ihm|ihr|ganz|(?:ein|eine|einen|die|den|das) \w+)\b)*? )?(?:ganz )?"
 ANSENDE = re.compile(_BEIM_VERB + r"(?:unten|darunter|zum schluss|dahinter|hinten)\b|" + _SATZANFANG + r"häng\w*\b.{0,60}\ban\b|\bans ende\b|\bam ende(?=\s*(?:[,:]|$)| (?:noch )?(?:ein|den|das|die)\b)|\b(?:be)?antwort(?:e|en)\b", re.I)
 ANDENANFANG = re.compile(_BEIM_VERB + r"oben\b|\b(an den anfang|an den beginn|erste zeile|vor den text)\b", re.I)
 # Dann meint "unten"/"oben" eine bestimmte Stelle: das Modell stellt die Marke selbst
@@ -1224,6 +1224,7 @@ class Skydive:
         s.zeichen = {}          # Fenster + Lage der Knoepfe ohne Namen -> was ihre Zeichen bedeuten (nur im Speicher)
         s.zeichen_bild, s.gedrueckt, s.lesesperre, s.leser = {}, None, threading.Lock(), None   # ihre Ausschnitte; zuletzt selbst gedrueckter (Schluessel, Stelle, Zeit)
         s.zurueck = None   # (Zeit, Ansicht danach, Schritte): der letzte Auftrag hat nur verschoben oder weggelegt
+        s.gezogen = None   # (Zeit, pid, Fenster) des letzten Ziehens
         s.geschrieben = (0, [])   # (Zeit, Texte) des letzten Auftrags: die darf "nein, ..." wieder ersetzen
         s.eigene = (0, {})  # (Zeit, Zahl je Programm) der belegten Schritte des letzten Auftrags: so oft darf das Modell dort cmd+z druecken
         s.flug, s.gen, s.wgen = None, 0, 0   # flug setzt nur der Echtbetrieb (Tests schreiben nie)
@@ -1560,17 +1561,40 @@ class Skydive:
         while (da := pid in ziehbilder()) and time.time() < ende: time.sleep(.05)
         return da
 
-    def zieh_ende(s, a, pid, wid):
+    def zieh_sehen(s, pid):
+        """Schaut waehrend des drag mit. Der Rueckgabewert beendet das Schauen und sagt, ob das Ziehbild dabei NEU erschienen ist."""
+        da, aus, vorher = [], threading.Event(), pid in ziehbilder()
+        def sieh():
+            while not aus.wait(.02):
+                if pid in ziehbilder(): da.append(1); return
+        t = threading.Thread(target=sieh, daemon=True); t.start()
+        def fertig(): aus.set(); t.join(); return bool(da) and not vorher
+        return fertig
+
+    def zieh_nachsehen(s, a, pid=None):
+        """Das Ziehbild kann noch spaeter als ZIEH_SPAET kommen: vor der naechsten Eingabe in dasselbe Programm (15 s) und
+        zu Beginn des naechsten Befehls noch einmal sehen (rund 2 ms)."""
+        if not s.gezogen: return
+        t, p, wid = s.gezogen
+        if pid is not None and (p != pid or time.time() - t > 15): return
+        f = s.zieh_ende(a, p, wid, gesehen=True)   # wirft Abbruch, wenn nicht zu beenden: dann bleibt s.gezogen fuer den naechsten Befehl
+        if pid is None: s.gezogen = None
+        return f
+
+    def zieh_ende(s, a, pid, wid, gesehen=False):
         """Nach JEDEM Ziehen, vor allem Weiteren: bleibt es offen, antwortet der Finder nicht mehr, und der naechste Klick (auch unserer aus der naechsten
-        Zeile) legt die Datei ab. Nie aus der Ansicht auf "angekommen" schliessen (gekuerzte Namen, anderes Fenster vorn). Das Ziehbild kommt bis 1,2 s
-        nach dem Aufruf (31.12.2026). Offen: ohne Ablegen beenden und die Meldung zurueckgeben; nicht zu beenden: Auftrag abbrechen."""
-        time.sleep(ZIEH_SPAET)
-        if not s.zieh_offen(pid, 0) or not s.zieh_offen(pid, .8): return   # .8: manches beendet sich selbst, das Bild fliegt zurueck
+        Zeile) legt die Datei ab. Nie aus der Ansicht auf "angekommen" schliessen (gekuerzte Namen, anderes Fenster vorn). Gemessen 31.12.2026:
+        gelungen ist das Ziehbild schon vor der Rueckkehr von drag wieder weg; haengt es, erscheint es erst bis 1,52 s danach. Offen: ohne Ablegen beenden und die Meldung zurueckgeben; nicht zu beenden: Auftrag abbrechen."""
+        ende = time.time() + ZIEH_SPAET
+        # gesehen = erschienen: ist es schon wieder weg, ist der Vorgang beendet, ohne Warten. Nie gesehen: bis ZIEH_SPAET darauf warten
+        while not (da := s.zieh_offen(pid, 0)) and not gesehen and time.time() < ende: time.sleep(.05)
+        if not da or not s.zieh_offen(pid, max(.8, ende - time.time())): return   # manches beendet sich selbst, das Bild fliegt zurueck
         log("zieh blieb offen")
         # erst nach vorn (keine Taste), dann Escape, nur solange er nachweislich offen ist (sonst schloesse es ein Blatt des Nutzers). Je nach Lage
         # reichte das eine, das andere oder erst beides nacheinander (31.12.2026, 9 von 9 beendet, nichts abgelegt)
         for werkzeug, mehr in (("bring_to_front", {}), ("press_key", {"key": "escape"}), ("press_key", {"key": "escape", "delivery_mode": "foreground"})):
-            s.c(werkzeug, pid=pid, window_id=wid, **mehr)
+            try: s.c(werkzeug, zeit=5, pid=pid, window_id=wid, **mehr)
+            except Exception as e: log("zieh", type(e).__name__)   # z. B. cua startet nicht neu: trotzdem weiter bis zur Bitte um Escape
             if not s.zieh_offen(pid, .5): return "das Ziehen kam nicht an, nichts wurde abgelegt (nimm einen anderen Weg: Datei anklicken, cmd+c, Zielordner öffnen, cmd+option+v, oder einen Menüpunkt)"
         s.sag("Das Ziehen hängt noch, drück bitte Escape.", a); raise Abbruch("zieh_offen")   # kein eigener Klick darf es ablegen
 
@@ -1990,6 +2014,7 @@ class Skydive:
         verb, rest = zerlege(zeile)
         a.pruefe(); a.aktion = None; a.app = (v.w or {}).get("app_name", "")
         if a.halt: return True
+        if s.echt and verb != "sag" and (f := s.zieh_nachsehen(a, (v.w or {}).get("pid"))): s.gezogen = None; raise Gescheitert(f, "zieh_offen")
         # Ein Menuepunkt mit "…" oeffnet einen Dialog: Nummern in derselben Antwort sind geraten (der Dateiname landete im Dokument)
         if a.dialog_kommt and s.echt and verb in ("klick", "doppel", "rechts", "oeffne", "tippe", "ersetze", "zieh") and re.match(r"\[?\d", rest):
             a.halt = True; a.zusatz.append(f"„{zeile[:40]}“ und alles danach wurde nicht ausgeführt: erst die Liste des Dialogs ansehen, seine Nummern stehen noch nicht fest."); return True
@@ -2351,9 +2376,13 @@ class Skydive:
             if s.echt:
                 q = s.stelle(v, von)[0] or w
                 (x1, y1), (x2, y2) = s.lokal(v, *von, w=q), s.lokal(v, *nach, w=q)
-                try:   # 100 Schritte: mit 20 kam im anderen Fenster 0 von 3 an, mit 100 3 von 3 (31.12.2026)
-                    s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=150, steps=100, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
-                finally: f = s.zieh_ende(a, q["pid"], q["window_id"])   # auch nach einem Fehler oder Stopp von drag
+                gesehen = s.zieh_sehen(q["pid"])
+                try:   # 100 Schritte: mit 20 kam im anderen Fenster 0 von 3 an, mit 100 3 von 3 (31.12.2026). Finder 600 ms statt 150: in der Symbolansicht
+                    # griff er sonst eine Datei, die unterwegs auf dem Weg zum Ziel liegt, und legte die ab (alle Kerne seit vor 14a; 1.1.2027: 600/1000 ms 12 von 12 richtig)
+                    s.cua_tun("drag", pid=q["pid"], window_id=q["window_id"], from_x=x1, from_y=y1, to_x=x2, to_y=y2, duration_ms=600 if DATEIAPPS.search(q.get("app_name", "")) else 150, steps=100, **({} if s.titel else {"delivery_mode": "foreground"}))   # im Hintergrund kommt Ziehen ohne Fehler nicht an
+                finally:   # auch nach einem Fehler oder Stopp von drag
+                    s.gezogen = (time.time(), q["pid"], q["window_id"])
+                    f = s.zieh_ende(a, q["pid"], q["window_id"], gesehen())
                 if f: raise Gescheitert(f, "zieh_offen")
             s.gemacht(a, tat)
         a.pause = verb in ("taste", "menue")
@@ -2601,6 +2630,7 @@ class Skydive:
             try:
                 s.feld = ""   # aus dem letzten Auftrag kann niemand wissen, wo die Marke steht
                 text = a.text = adressen(text)
+                if s.echt and (f := s.zieh_nachsehen(a)): a.zusatz.append(f"Aus dem letzten Befehl: {f}")
                 a.pruefe(); s.aus({"status": "denkt"}); s._runden(a, text, korrektur)
             except Abbruch: a.ergebnis = "abgebrochen"; s.aus({"status": "gestoppt"}); log("gestoppt")
             except Exception as e:

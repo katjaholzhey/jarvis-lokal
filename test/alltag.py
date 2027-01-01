@@ -320,7 +320,8 @@ def finder(ansicht="Liste"):
         if w := warte(lambda: next((w for w in FENSTER(on_screen_only=True) if w["window_id"] not in vorher and w["layer"] == 0 and w["title"] == "Alltag"), None), 8): break
     assert w, "kein Finder-Fenster"
     FI["w"] = w; c.finder = w["pid"]; c.finder_fenster.add(w["window_id"])
-    roh("set_window_frame", pid=w["pid"], window_id=w["window_id"], x=60, y=80, width=900, height=560)
+    # nicht oben links: ein schwebendes Finder-Fenster (Ebene 3, Kopieren) deckte dort das Ablageziel und schluckte das Ziehen (31.12.2026)
+    roh("set_window_frame", pid=w["pid"], window_id=w["window_id"], x=420, y=520, width=900, height=560)
     vorn(w)
     c.ruf("invoke_menu", pid=w["pid"], window_id=w["window_id"], path=["Darstellung", "als " + ansicht])
     assert warte(lambda: "Angebot.txt" in namen_liste(w), 5), "Finder zeigt den Ordner nicht"
