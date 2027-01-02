@@ -2218,6 +2218,10 @@ for satz, wo in (("Antworte ihm, dass ich um 18 Uhr da bin", "ende"), ("Antworte
                  ("Setz eine Zusammenfassung oben drüber", "anfang"), ("Bestätige den Termin im Dialog", None), ("Schreib eine Nachricht in die Notizen App", None),
                  ("Schreib unten, was ich dir jetzt sage", None), ("Kürz den Text", None), ("Mach die Nachricht freundlicher", None), ("Formulier die Antwort neu", None), ("Bestätige den Knopf", None)):
     assert S.schreibauftrag(satz) == wo, (satz, S.schreibauftrag(satz))
+# Diktat ohne Doppelpunkt geht NIE an das Schreibmodell, es formulierte den Wortlaut um (Runde 14e zurueckgenommen); Gegenbeispiel: ein verlangter Text geht
+for satz, wo in (("Schreib Verpflegung bringt jeder selbst mit", None), ("Schreib ihr, leider nein", None), ("Antworte ihr «bin dabei»", None), ("Antworte ihr ‚bin dabei‘", None),
+                 ("Antworte ihr, dass ich dabei bin", "ende")):
+    assert S.schreibauftrag(satz) == wo, (satz, S.schreibauftrag(satz))
 # Ablauf: ein Schreibaufruf, kein Befehlsmodell; die Antwort wird nie als Befehlszeile gelesen
 def weg(satz, antwort, fokus=None, felder=(), wert="Hallo Testbüro\nbis Montag", stopp=False, app="TextEdit", dazwischen=None, ende="stop"):
     s, cua, m, aus, _ = baue([], antwort, "fertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value=wert), *felder]

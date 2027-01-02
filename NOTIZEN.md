@@ -202,3 +202,19 @@ Mac per Sprache steuern, alles auf eigenen Geräten: macOS schreibt lokal mit (W
 - Verworfen 2, "das Modell entscheidet" statt Wortliste: grobe Vorauswahl im Code, der eine Schreibaufruf antwortet mit dem Text oder mit einem Sperrwort (dann alter Weg). Abdeckung an Uebungssaetzen 34 statt 5 von 40, Fehlgriffe 3 von 40, zweite Aufgabe nach Komma verloren 3 statt 7 von 13, verlorene Zeit beim Sperrwort 194 ms im Median. Zurueckgenommen, weil zwei vorab gesetzte Schwellen um je 1 verfehlt waren. Die Schwellen des Bauenden waren strenger als die der Entscheidung; Runde 14e nimmt den Ansatz mit einheitlichen Schwellen wieder auf.
 - Die Wortliste des Ausloesers traf an 40 neu formulierten Schreibauftraegen eines Pruefers 0 von 40.
 - Streuung desselben Kerns, weitere Laeufe: ungesehene Textmenge 26, 20, 24 von 30; ungesehene Alltagsmenge 28 und 30 von 40; Alltag 64 von 73.
+
+## Runde 14e (2.1.2027), "das Modell entscheidet" zum zweiten Mal verworfen, Kern unveraendert
+
+- Ergebnis: skydive.py und cua.py sind bytegleich mit Runde 14c. Geblieben ist nur ein Fall in test/protokoll.py (Diktat ohne Doppelpunkt geht nicht an das Schreibmodell).
+- Gebaut und gemessen: grobe Vorauswahl im Code, der eine Schreibaufruf antwortet mit dem Text oder mit einem Sperrwort, der Aufruf wird schon beim Teiltranskript vorausgeholt.
+- Gewinn gegen den Kern von 14c (echte Fenster): der Schreibweg griff an der ungesehenen Textmenge bei 13 bis 14 statt 1 von 30 Aufgaben; Summe der Mediane 57 statt 126 s; Original unversehrt 87 statt 83 von 90; 18 eigene Aufgaben eines Pruefers 36 statt 27 von 54; Satz bis Text im Dokument 0,5 bis 0,9 s statt 0,6 bis 7,6 s. An fremden Saetzen: Abdeckung 30 von 40, Fehlgriffe 0 von 40, verlorene zweite Aufgaben 0 von 15.
+- Warum verworfen:
+  - Diktat ohne Satzzeichen wird umformuliert ("Schreib Verpflegung bringt jeder selbst mit" ergab "Verpflegung: Jeder bringt selbst etwas mit."). Der Versuch, den Wortlaut ueber den Prompt zu erzwingen, liess klare Schreibauftraege ins Sperrwort fallen (Uebungsmenge 14 bis 16 statt 18 von 21).
+  - "Fass ... unten zusammen" bekam das Sperrwort (24 von 24), Ursache vermutlich das Beispiel "fass mir kurz zusammen" im Prompt.
+  - Ungesehene Textmenge richtig 70 gegen 75 von 90 bei drei Laeufen je Kern; das liegt in der Streuung, zwei Aufgaben fielen aber von 3 auf 0 von 3.
+  - Kleiner: abgewandeltes Sperrwort ("Sperre:", "(Sperre)") landete als Text im Dokument; ein Verbindungsabbruch im Schreibaufruf beendete den Befehl; ohne Teiltranskript waren Befehle ohne Schreibauftrag 24 Prozent langsamer (mit Vorausholen kein Unterschied).
+- Lehren:
+  - Eine Regel "neu nicht unter alt" an einer Messung, die um 5 von 90 streut, verwirft einen gleich guten Kern in der Haelfte der Faelle. Kuenftig Paarvergleich je Aufgabe und eine Toleranz in Hoehe der Streuung.
+  - Was das Modell nicht verlaesslich entscheidet (Diktat oder Auftrag), prueft der Code am Ergebnis: Bei Diktat besteht die Ausgabe fast nur aus den gesprochenen Woertern (Anteil 0,8 bis 1,0), bei verfassten Texten im Median zu 0,12.
+  - Spracherkennung liefert keine Anfuehrungszeichen und selten einen Doppelpunkt: Diktat ohne Marke ist der Normalfall.
+- Vorbestehend und weiter offen (auch im Kern von 14c): "Antworte ihr, ich komme erst um zehn" wird mit Zusaetzen ausformuliert; Wortlaut in ‚ ‘ oder « » nach einem Komma wird umformuliert; Diktat mit Doppelpunkt steht im alten Weg teils doppelt oder mit angehaengter Anrede.
