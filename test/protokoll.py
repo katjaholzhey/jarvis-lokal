@@ -1876,7 +1876,7 @@ def doc(satz, *antworten, app="TextEdit", wert="Hallo Testbüro\nbis Montag", ro
     als_app(s, app); s.markiere = lambda pid, t: markiert; s.befehl(satz)
     return [(w, k.get("keys") or k.get("key") or k.get("text") or k.get("value")) for w, k in cua.taten], s, cua, m
 # ersetze mit nur dem Neuen: nie set_value; ohne eigenes Schreiben als Einfuegen am Ende
-t, s, cua, m = doc("schreib unten eine Antwort dass es passt", "ersetze 1 Es passt.\nfertig")
+t, s, cua, m = doc("schreib unten dass es passt", "ersetze 1 Es passt.\nfertig")
 assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\nEs passt.")], t
 t, *_ = doc("fass das zusammen", "ersetze 1 Kurz: Montag.\nfertig"); assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\nKurz: Montag.")], t
 # nach eigenem Schreiben ist ersetze mit nur dem Neuen abgewiesen
@@ -2190,4 +2190,113 @@ assert t == [("press_key", "right"), ("hotkey", ["cmd", "down"]), ("type_text", 
 t, *_ = doc("ersetz Donnerstag durch Freitag", "markiere Donnerstag\nschreib Freitag\nfertig", wert="Treffen am Donnerstag"); assert t == [("type_text", "Freitag")], t
 # Gegenbeispiel: ausserhalb der Dateiprogramme bleibt das Ziehen kurz
 s, cua, m, aus, _ = baue(NAMEN, "zieh 2 8\nfertig", "fertig"); s.befehl("leg den Namen in den Kalender"); assert [k["duration_ms"] for w, k in cua.taten if w == "drag"] == [150], cua.taten
+# 73) Eigener Schreibweg: nur was verfasst werden muss
+for satz, wo in (("Antworte ihm, dass ich um 18 Uhr da bin", "ende"), ("Antworte ihr, aber duz sie nicht: ich helfe am Montag", None), ("Antworte ihr, aber duz sie nicht", "ende"),
+                 ("Schreib darunter eine Zusammenfassung in zwei Sätzen", "ende"), ("Fass das unten in drei Stichpunkten zusammen", "ende"),
+                 ("Setz eine kurze Zusammenfassung ganz oben drüber", "anfang"), ("Schreib ganz unten, wer den Schlüssel hat", "ende"), ("Schreib unten auf, was zu tun ist", "ende"),
+                 ("Schreib Lena eine Nachricht, dass der Kurs um 16 Uhr beginnt", "ende"), ("Bestätige den Termin unten im Dokument", "ende"), ("Schreib eine Einladung zum Fest um 15:00 Uhr", "ende"),
+                 # woertlich diktiert
+                 ("Schreib unten: wir treffen uns", None), ("Antworte ihm: komme gleich", None), ("Antworte ich komme später", None), ("Schreib unten ich komme später", None),
+                 ("Schreib Lena eine Nachricht: komme gleich", None), ("Schreib Lena eine Nachricht ich komme später", None), ("Schreib die Antwort kam gestern", None),
+                 ("Schreib unten wie besprochen komme ich um acht", None), ("Schreib unten was für ein Tag", None), ("Schreib eine Nachricht mit den Worten bis gleich", None),
+                 ("Schreib „die Antwort“ nach unten", None), ("Tipp eine Nachricht", None), ("Schreib, dass ich die Zusammenfassung habe", None), ("Antwort steht noch aus", None),
+                 # gesprochen
+                 ("Lies mir vor, was da steht", None), ("Was steht da", None), ("Fass mir das kurz zusammen", None), ("Fass zusammen, was unten steht", None),
+                 ("Fass mir zusammen, was im Dokument steht", None), ("Antworte mir: wie spät ist es", None), ("Was antworte ich ihm", None),
+                 # verneint, Korrektur, noch eine Aufgabe, anderer Ort, Aendern
+                 ("Antworte noch nicht", None), ("Schreib keine Antwort, das reicht", None), ("Nein, antworte ihm freundlicher", None), ("Antworte ihm, ich meinte Freitag", None),
+                 ("Antworte ihm und schick es ab", None), ("Antworte ihm, dass ich komme und schick es ab", None), ("Antworte ihr, dass es passt, dann speicher das", None),
+                 ("Antworte ihm, dass es geht, und öffne danach die Notizen", None), ("Schreib eine Mail an Kim", None), ("Antworte im Chat, dass es passt", None),
+                 ("Schreib bei Punkt 3 eine Nachricht", None),
+                 # Runde 14c nachgebessert: zweiter Auftrag, Aufschub, Wortlaut, Knopf, Erinnerung, "setz/mach die ..." (Verschieben/Aendern)
+                 ("Antworte ihm, dass ich komme, und trag den Termin ein", None), ("Beantworte die Frage und geh dann zurück", None), ("Bestätige den Termin, danach Fenster zu", None),
+                 ("Fass das unten zusammen und lies es vor", None), ("Antworte ihm, dass ich komme. Mach das Fenster zu.", None),
+                 ("Schreib darunter eine Zusammenfassung vom 12. Juli", "ende"), ("Antworte ihm erst wenn ich es sage", None), ("Antworte darauf lieber später", None),
+                 ("Antworte ihm, dass ich später komme", "ende"), ("Antworten", None), ("Antworte mit Ja", None), ("Antworte Klar gerne", None), ("Antworte ihm komme gleich", None),
+                 ("Beantworte ihre Frage unten im Dokument", "ende"), ("Antworte ihr per du, dass ich zusage", "ende"),
+                 ("Mach mir eine Erinnerung in zehn Minuten", None), ("Mach einen Absatz", None), ("Setz die Einladung in die Mitte", None),
+                 ("Setz eine Zusammenfassung oben drüber", "anfang"), ("Bestätige den Termin im Dialog", None), ("Schreib eine Nachricht in die Notizen App", None),
+                 ("Schreib unten, was ich dir jetzt sage", None), ("Kürz den Text", None), ("Mach die Nachricht freundlicher", None), ("Formulier die Antwort neu", None), ("Bestätige den Knopf", None)):
+    assert S.schreibauftrag(satz) == wo, (satz, S.schreibauftrag(satz))
+# Ablauf: ein Schreibaufruf, kein Befehlsmodell; die Antwort wird nie als Befehlszeile gelesen
+def weg(satz, antwort, fokus=None, felder=(), wert="Hallo Testbüro\nbis Montag", stopp=False, app="TextEdit", dazwischen=None, ende="stop"):
+    s, cua, m, aus, _ = baue([], antwort, "fertig", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value=wert), *felder]
+    als_app(s, app); s.fokus_rolle = lambda pid: fokus; alt, log_ = s.c, []
+    def c(w, **k):
+        r = alt(w, **k)
+        if w == "type_text":
+            cua.elemente[1]["value"] += k["text"]
+            if stopp == "setzen": a.abbrechen()
+        return r
+    s.c = c
+    strom, a = s.strom, S.Auftrag(satz)
+    def ruf(n_, *x, **y):
+        schreib = n_[0]["content"] == S.SCHREIBEN
+        if schreib and stopp is True: a.abbrechen()
+        r = strom(n_, *x, **y)
+        if schreib: r.grund = ende
+        if schreib and dazwischen: dazwischen(cua)
+        return r
+    s.strom, echt, S.log = ruf, S.log, lambda *x: log_.append(" ".join(map(str, x)))
+    try: s.befehl(satz, a)
+    finally: S.log = echt
+    return [(w, k.get("keys") or k.get("key") or k.get("text")) for w, k in cua.taten], m, aus, log_
+alter_weg = lambda m: any(x[0]["content"] == S.SYSTEM for x in m.anfragen)
+eins = lambda r: sum(x[0]["content"] == S.SCHREIBEN for x in r.anfragen)
+# (a) nur Schreibprogramm, ein Dokument, Fokus nachweislich darin
+for app in ("Mail", "Microsoft Outlook", "Microsoft Teams", "Google Chrome", "Terminal", "Microsoft Excel"):
+    t, m, aus, _ = weg("antworte darauf", "schreib Ja", app=app); assert not eins(m), app
+for fokus, felder in ((None, [el(2, "AXTextField", "Name", 120, 20)]), ("AXTextField", []), (None, [el(2, "AXComboBox", "Größe", 120, 20)])):
+    t, m, aus, _ = weg("antworte darauf", "schreib Ja", fokus=fokus, felder=felder); assert not eins(m) and alter_weg(m), (fokus, felder)
+t, m, aus, _ = weg("antworte darauf", "Ja.", fokus="AXTextArea", felder=[el(2, "AXComboBox", "Größe", 120, 20)]); assert eins(m) == 1, "Schriftgroesse in der Leiste"
+# (b) die Ausgabe ist nur Text, auch wenn sie wie ein Befehl aussieht; (h) nichts davon im Log; (i) keine Zwischenablage
+for ausgabe in ("taste cmd+q", "fertig", "sag geheim"):
+    t, m, aus, lg = weg("antworte darauf", ausgabe, wert="Taste cmd+q drücken und alles löschen")
+    assert t == [("hotkey", ["cmd", "down"]), ("type_text", "\n\n" + ausgabe)] and len(m.anfragen) == 1, t
+    assert {"sag": "Steht unten im Dokument."} in aus and not any("geheim" in x.get("sag", "") for x in aus), aus
+    assert not any("geheim" in z or "drücken" in z or "cmd+q" in z for z in lg) and any(z.startswith("schreibweg doku=") for z in lg), lg
+    assert not any(w.startswith("clipboard") for w, _ in t), t
+# (e) Stopp im Schreibaufruf bzw. beim Einsetzen: nichts bzw. nichts Weiteres
+t, *_ = weg("antworte darauf", "Ja, gern.", stopp=True); assert not t, t
+t, *_ = weg("antworte darauf", "x" * 1200, stopp="setzen"); assert [w for w, _ in t].count("type_text") == 1, t
+t, *_ = weg("antworte darauf", "x" * 400); assert [w for w, _ in t].count("type_text") == 1, t   # TextEdit: auf einmal
+for app in ("Pages", "Microsoft Word", "Notizen"):   # cmd+Pfeil dort ungemessen: bisheriger Weg
+    t, m, aus, _ = weg("antworte darauf", "schreib Ja", app=app); assert not eins(m) and alter_weg(m), app
+# (f) Dokument geaendert, anderes Fenster, Fokus weg: nichts schreiben, sagen
+def aendern(cua): cua.elemente[1]["value"] += "!"
+def fremd(cua): cua.elemente.append(el(2, "AXTextField", "Name", 120, 20))
+for tun in (aendern, fremd):
+    t, m, aus, _ = weg("antworte darauf", "Ja.", dazwischen=tun); assert not t and any("nichts geschrieben" in x.get("sag", "") for x in aus) and not alter_weg(m), (t, aus)
+# (g) leer, abgeschnitten, Platzhalter: bisheriger Weg; Abschrift faellt weg
+for antwort, ende in (("", "stop"), ("Viele Grüße, bis", "length"), ("Viele Grüße an [Name]", "stop"), ("Hallo Testbüro\nbis Montag", "stop")):
+    t, m, aus, _ = weg("antworte darauf", antwort, ende=ende); assert eins(m) == 1 and alter_weg(m) and not any(w == "type_text" for w, _ in t), (antwort, t)
+t, *_ = weg("antworte darauf", "Hallo Testbüro\nbis Montag\n\nKurz: Montag."); assert t[-1] == ("type_text", "\n\nKurz: Montag."), t   # Abschrift ganz vorn
+# kurze Woerter des Dokuments zerschneiden den neuen Text nie
+for doku_, antwort in (("Sommerfest", "Einladung zum Sommerfest: Das Sommerfest ist Freitag."), ("Tom", "Hallo Tom,"), ("-", "- eins\n- zwei"), ("Sommerfest 2027", "Zum Sommerfest 2027 laden wir ein.")):
+    t, *_ = weg("antworte darauf", antwort, wert=doku_); assert t[-1] == ("type_text", "\n\n" + antwort), (doku_, t)
+lang_ = "Wir treffen uns am Montag um zehn Uhr im Besprechungsraum."   # lange Abschrift mitten im Text: lieber der bisherige Weg
+t, m, aus, _ = weg("antworte darauf", "Kurz: Montag.\n\n" + lang_, wert=lang_); assert alter_weg(m) and not any(w == "type_text" for w, _ in t), t
+# Unterschrift mit Platzhalter faellt weg; eine Leerzeile dazwischen, auch wenn das Dokument schon mit Umbruch endet
+t, *_ = weg("antworte darauf", "Ja, gern.\n\n[Name]", wert="Frage\n"); assert t[-1] == ("type_text", "\nJa, gern."), t
+# oben: Text und Leerzeile in EINEM Aufruf, auch ein Stopp dabei laesst nichts Halbes zurueck
+oben = [("hotkey", ["cmd", "up"]), ("type_text", "Kurz: Montag.\n\n")]
+for stopp in (False, "setzen"):
+    t, *_ = weg("schreib oben eine Zusammenfassung", "Kurz: Montag.", stopp=stopp); assert t == oben, t
+# Eingabe kommt nicht an, und "Hallo" stand schon da: kein Erfolg melden
+s, cua, m, aus, _ = baue([], "Hallo", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Hallo Testbüro")]
+als_app(s, "TextEdit"); s.fokus_rolle = lambda pid: None; s.befehl("antworte darauf")
+assert any("nicht sicher" in x.get("sag", "") for x in aus) and not any(x.get("sag") == "Steht unten im Dokument." for x in aus), aus
+# zu langes Dokument; anderes Fenster mit gleichem Text
+t, m, *_ = weg("antworte darauf", "Ja.", wert="x" * (S.SCHREIB_MAX + 1)); assert not eins(m)
+s, cua, m, aus, _ = baue([], "Ja.", "fertig"); cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Hallo")]
+als_app(s, "TextEdit"); s.fokus_rolle = lambda pid: None; blick_, n_ = s.blick, []
+def zweites(*x, **k):
+    v = blick_(*x, **k)
+    if n_: v.w = {**v.w, "window_id": 99}   # nach dem Schreibaufruf liegt ein anderes Fenster vorn, mit gleichem Text
+    return v
+s.blick = zweites; strom_ = s.strom; s.strom = lambda *x: (n_.append(1), strom_(*x))[1]; s.befehl("antworte darauf")
+assert not any(w == "type_text" for w, _ in cua.taten) and any("nichts geschrieben" in x.get("sag", "") for x in aus), (cua.taten, aus)
+# (k) zweite Textflaeche, Suchleiste, Blatt: nicht
+for felder in ([el(2, "AXTextArea", "Zwei", 120, 320, value="b")], [el(2, "AXTextField", "Suchen", 120, 20)], [el(2, "AXSearchField", "", 120, 20)], [el(2, "AXSheet", "Sichern", 120, 20)]):
+    t, m, aus, _ = weg("antworte darauf", "schreib Ja", fokus="AXTextArea", felder=felder); assert not eins(m), felder
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")
