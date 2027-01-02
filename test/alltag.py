@@ -324,7 +324,8 @@ def finder(ansicht="Liste"):
     roh("set_window_frame", pid=w["pid"], window_id=w["window_id"], x=420, y=520, width=900, height=560)
     vorn(w)
     c.ruf("invoke_menu", pid=w["pid"], window_id=w["window_id"], path=["Darstellung", "als " + ansicht])
-    assert warte(lambda: "Angebot.txt" in namen_liste(w), 5), "Finder zeigt den Ordner nicht"
+    # die erste AX-Lesung eines neuen Fensters kann Sekunden dauern und leer sein (4 s gemessen): erneut lesen, bis alle eigenen Dateien da sind
+    assert warte(lambda: {n for n in DATEIEN if da(n)} <= set(namen_liste(w)), 15, .3), "Finder zeigt den Ordner nicht"
     time.sleep(.3)
     return akt(w)
 

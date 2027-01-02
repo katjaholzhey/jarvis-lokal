@@ -2299,4 +2299,16 @@ assert not any(w == "type_text" for w, _ in cua.taten) and any("nichts geschrieb
 # (k) zweite Textflaeche, Suchleiste, Blatt: nicht
 for felder in ([el(2, "AXTextArea", "Zwei", 120, 320, value="b")], [el(2, "AXTextField", "Suchen", 120, 20)], [el(2, "AXSearchField", "", 120, 20)], [el(2, "AXSheet", "Sichern", 120, 20)]):
     t, m, aus, _ = weg("antworte darauf", "schreib Ja", fokus="AXTextArea", felder=felder); assert not eins(m), felder
+# 90) Ein fremdes Fenster kommt waehrend der zweiten Antwort nach vorn: auch eine wiederholte Schreibzeile geht in das gelesene Fenster,
+# nicht in das fremde (eine Doppelt-Sperre mit neuem Lesen leitete sie dorthin um, 2.1.2027; zurueckgenommen)
+s, cua, m, aus, _ = baue([], "schreib Ich komme am Montag gegen zehn Uhr vorbei.\nweiter", "schreib Ich komme am Montag gegen zehn Uhr vorbei.\nfertig", "fertig", "fertig")
+cua.elemente += [el(1, "AXTextArea", "Text", 120, 100, 300, 200, value="Hallo Testbüro")]; als_app(s, "TextEdit"); alt = s.c; lies_alt = s.lies; antworten_ = []; ziele = []
+def lies_(strom, v, a): antworten_.append(1); return lies_alt(strom, v, a)
+def c(w, **k):
+    r = alt(w, **k)
+    if w == "type_text": cua.elemente[1]["value"] += k["text"]; ziele.append(k["window_id"])
+    if w == "list_windows" and len(antworten_) == 2: r = {"structuredContent": {"windows": [dict(r["structuredContent"]["windows"][0], window_id=999, app_name="Mail")]}}
+    return r
+s.c, s.lies = c, lies_; s.befehl("trag das ein")
+assert ziele and set(ziele) == {ziele[0]} and ziele[0] != 999, ziele
 print(f"Protokolltest ok ({time.time() - t_start:.2f}s)")
